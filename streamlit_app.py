@@ -3386,16 +3386,13 @@ def _watchlist_overview():
             # Use Valuation Bridge values if available, otherwise compute
             if '_computed_intrinsic' in cfg_wl:
                 _wl_intrinsic = cfg_wl['_computed_intrinsic']
-                _wl_buy = cfg_wl['_computed_buy']
             else:
                 val = compute_intrinsic_value(cfg_wl)
                 _wl_intrinsic = val['intrinsic_value']
-                _wl_buy = val['buy_price']
             # Multi-lens summary (Phase 1) preferred over single-DCF intrinsic
             summary = cfg_wl.get('valuation_summary')
             if summary and summary.get('weighted_fv_mid') and live_price > 0:
                 upside = summary['weighted_fv_mid'] / live_price - 1
-                _wl_buy = summary.get('buy_price', _wl_buy)
             else:
                 upside = (_wl_intrinsic / live_price - 1) if live_price > 0 else 0
             ni = cfg_wl.get('hist_net_income', [])
@@ -3434,7 +3431,6 @@ def _watchlist_overview():
             'currency': _ccy,
             'symbol': _sym,
             'intrinsic': _wl_intrinsic,
-            'buy_price': _wl_buy,
             'upside': upside,
             # Against the price on this row (live unless stale), the same
             # price the Upside column uses; the stored figure was for the
@@ -3453,10 +3449,9 @@ def _watchlist_overview():
             'isin': cfg_wl.get('isin'),
         })
 
-    # Most buyable first: price furthest under the buy price (FV × (1 − MoS),
-    # so the same order as Upside).
-    rows.sort(key=lambda r: (r['buy_price'] / r['price']) if r['price'] and r['buy_price']
-              else r['upside'], reverse=True)
+    # Most upside first. (The Buy column, FV less the margin of safety, was
+    # dropped from the table on 2026-12-04; Fair Value and Upside carry it.)
+    rows.sort(key=lambda r: r['upside'], reverse=True)
 
     # Say it out loud. This failure mode was invisible for as long as it was:
     # the quotes just quietly became $0.00 and every metric derived from them
@@ -3497,7 +3492,7 @@ def _watchlist_overview():
         "ROE": "ROE = Net income / Total Equity — used for float businesses where capital employed is too small for a meaningful ROCE",
     }
 
-    _WL_COLS = [0.3, 1.0, 1.6, 0.8, 1.5, 0.8, 0.7, 0.9, 0.6, 0.7, 0.7, 0.3]
+    _WL_COLS = [0.3, 1.0, 1.6, 0.8, 1.5, 0.7, 0.9, 0.6, 0.7, 0.7, 0.3]
     _idx = index_return.current()
 
     def _wl_tip(text_val, color, help_text):
@@ -3601,7 +3596,7 @@ def _watchlist_overview():
 
     def _render_wl_header():
         hdr = st.columns(_WL_COLS)
-        _wl_hdr = ["", "Ticker", "Company", "Price", "Fair Value", "Buy", "Upside", "Return",
+        _wl_hdr = ["", "Ticker", "Company", "Price", "Fair Value", "Upside", "Return",
                    "ROCE", "FCF Yield", "Earnings", ""]
         for col, label in zip(hdr, _wl_hdr):
             if not label:
@@ -3623,17 +3618,6 @@ def _watchlist_overview():
                              unsafe_allow_html=True)
             else:
                 col.markdown(f"**{label}**")
-
-    def _buy_cell_md(row):
-        """Buy price, green and bold at or above the price (= buyable)."""
-        _sym = row.get('symbol', '$')
-        bp, px = row.get('buy_price'), row.get('price')
-        if bp is None:
-            return "—"
-        _buyable = bool(px) and px <= bp
-        _col = T['accent'] if _buyable else T['text']
-        return (f'<span style="color:{_col};font-weight:{700 if _buyable else 400}">'
-                f'{_sym}{bp:.2f}</span>')
 
     def _render_wl_row(row):
         t = row['ticker']
@@ -3678,28 +3662,27 @@ def _watchlist_overview():
             ),
             unsafe_allow_html=True,
         )
-        cols[5].markdown(_buy_cell_md(row), unsafe_allow_html=True)
-        cols[6].markdown(f":{up_color}[{row['upside']:+.1%}]")
-        cols[7].markdown(
+        cols[5].markdown(f":{up_color}[{row['upside']:+.1%}]")
+        cols[6].markdown(
             f'<div style="text-align:center;white-space:nowrap">{_return_cell_md(row)}</div>',
             unsafe_allow_html=True)
         # Capital returns — figure + per-cell "?" tooltip. Cell centered; the
         # fixed-width number box inside keeps the figures aligned under each other.
-        cols[8].markdown(
+        cols[7].markdown(
             f'<div style="text-align:center;white-space:nowrap">{_cap_cell_md(row)}</div>',
             unsafe_allow_html=True,
         )
         if row['fcf_yield'] is not None:
-            cols[9].markdown(f"{row['fcf_yield']:.1%}")
+            cols[8].markdown(f"{row['fcf_yield']:.1%}")
         elif row['fcf_unavailable']:
             # SEC fetch failed — say so rather than implying the filer has no FCF
-            cols[9].markdown(
+            cols[8].markdown(
                 f'<span title="SEC EDGAR unavailable — retries on next refresh" '
                 f'style="color:{T["text_muted"]}">⚠</span>',
                 unsafe_allow_html=True,
             )
         else:
-            cols[9].markdown("—")
+            cols[8].markdown("—")
         _earn = _earnings_map.get(t)
         if _earn and _earn.get('date'):
             _days_to_earn = (_earn['date'] - date.today()).days
@@ -3711,19 +3694,19 @@ def _watchlist_overview():
                     _earn_col = T['text_muted']
                 else:
                     _earn_col = T['text']
-                cols[10].markdown(
+                cols[9].markdown(
                     f'<span style="color:{_earn_col}">{_earn["date"].strftime("%b %d")}{_earn_est}</span>',
                     unsafe_allow_html=True,
                 )
             else:
                 _next_est = _earn['date'] + timedelta(days=91)
-                cols[10].markdown(
+                cols[9].markdown(
                     f'<span style="color:{T["text_muted"]};font-size:0.85rem">~{_next_est.strftime("%b %d")}</span>',
                     unsafe_allow_html=True,
                 )
         else:
-            cols[10].markdown("—")
-        with cols[11]:
+            cols[9].markdown("—")
+        with cols[10]:
             # Aspirant is the only pile the MCP won't let the AI clear out on its
             # own (it can only promote or set No) — the human veto lives here.
             if row.get('category') == 'Aspirant' and st.button(
