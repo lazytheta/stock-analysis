@@ -7794,6 +7794,13 @@ def prewarm_logos(symbols):
             _LOGO_OK[url] = (time.time(), ok)
 
 
+# Names parqet has no logo for at all (private companies such as Anthropic):
+# a fixed image, so they get their mark instead of the monogram disc.
+_LOGO_OVERRIDES = {
+    "ANT": "https://www.google.com/s2/favicons?domain=anthropic.com&amp;sz=128",
+}
+
+
 def _logo_img(symbol, isin=None, css_class="pf-logo", style=""):
     """An <img> for a ticker's logo, or a monogram disc when none exists.
 
@@ -7805,7 +7812,9 @@ def _logo_img(symbol, isin=None, css_class="pf-logo", style=""):
     icon a stripped onerror leaves behind.
     """
     _t_logo = time.perf_counter()
-    if isin:
+    if symbol in _LOGO_OVERRIDES:
+        src = _LOGO_OVERRIDES[symbol]
+    elif isin:
         src = f"https://assets.parqet.com/logos/isin/{isin}"
     else:
         symbol_url = f"https://assets.parqet.com/logos/symbol/{symbol}"
