@@ -132,9 +132,9 @@ cfg = {
     # SCENARIO ADJUSTMENTS (Bull/Bear vs Base)
     # ──────────────────────────────────────────────
     'bull_growth_adj': 0.02,              # +2pp growth per year
-    'bull_margin_adj': 0.02,              # +2pp margin per year
+    'bull_margin_rel': 0.10,              # op margin × 1.10
     'bear_growth_adj': -0.04,             # -4pp growth per year
-    'bear_margin_adj': -0.02,             # -2pp margin per year
+    'bear_margin_rel': -0.10,             # op margin × 0.90
 
     # ──────────────────────────────────────────────
     # PEER COMPARISON DATA

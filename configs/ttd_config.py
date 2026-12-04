@@ -120,9 +120,9 @@ cfg = {
     # SCENARIO ADJUSTMENTS
     # ──────────────────────────────────────────────
     'bull_growth_adj': 0.02,
-    'bull_margin_adj': 0.02,
+    'bull_margin_rel': 0.10,
     'bear_growth_adj': -0.04,
-    'bear_margin_adj': -0.02,
+    'bear_margin_rel': -0.10,
 
     # ──────────────────────────────────────────────
     # PEER COMPARISON DATA

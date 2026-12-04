@@ -50,11 +50,10 @@ def fmt_pct(x):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--grid", action="store_true", help="use 4x4 scenario grid for DCF lens")
     parser.add_argument("--json", action="store_true", help="print raw JSON summary instead of pretty table")
     args = parser.parse_args()
 
-    summary = valuation_lenses.calculate_multi_lens_valuation(cfg, scenario_grid=args.grid)
+    summary = valuation_lenses.calculate_multi_lens_valuation(cfg)
 
     if args.json:
         print(json.dumps(summary, default=str, indent=2))
@@ -62,7 +61,6 @@ def main():
 
     print(f"\n{cfg['company']} ({cfg['ticker']}) — Multi-Lens Fair Value")
     print(f"  stock price:       {fmt_money(summary['stock_price'])}")
-    print(f"  scenario_grid:     {summary['scenario_grid']}")
     print(f"  calculated at:     {summary['calculated_at']}")
     print()
     print(f"  {'lens':<14} {'fv_low':>9} {'fv_mid':>9} {'fv_high':>9}  {'weight':>6}  {'weight_norm':>11}")

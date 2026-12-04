@@ -945,7 +945,7 @@ def calculate_multi_lens_valuation_remote(cfg: dict) -> dict:
     """Thin wrapper so tests can monkey-patch this name without touching
     the pure orchestrator."""
     import valuation_lenses
-    return valuation_lenses.calculate_multi_lens_valuation(cfg, scenario_grid=False)
+    return valuation_lenses.calculate_multi_lens_valuation(cfg)
 
 
 def _refresh_stale_valuations(client, cfgs: dict, user_id: str | None = None,

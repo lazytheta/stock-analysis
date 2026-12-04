@@ -414,7 +414,7 @@ def test_refresh_all_valuations_force_true_processes_everything():
             "shares_outstanding": 1_000,
             "margin_of_safety": 0.20, "cash_bridge": 5_000, "securities": 0,
             "bull_growth_adj": 0.02, "bear_growth_adj": -0.04,
-            "bull_margin_adj": 0.02, "bear_margin_adj": -0.02,
+            "bull_margin_rel": 0.10, "bear_margin_rel": -0.10,
             "peers": [],
             "valuation_summary": {"calculated_at": fresh_ts, "weighted_fv_mid": 99.0},
         },

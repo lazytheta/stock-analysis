@@ -83,30 +83,25 @@ def _share_count(cfg):
     return float(n) if isinstance(n, (int, float)) and n > 0 else None
 
 
-def compute_dcf_lens(cfg, scenario_grid=False):
-    """DCF lens. Always returns a result — never None."""
+def compute_dcf_lens(cfg):
+    """DCF lens. Always returns a result — never None.
+
+    fv_mid is the base case. fv_low/fv_high are the lowest and highest of a
+    4×4 grid that moves every year's revenue growth by bear/bull_growth_adj
+    (percentage points, defaults −4pp/+2pp) and every year's operating margin
+    by bear/bull_margin_rel (a fraction OF the margin, defaults −10%/+10%), so
+    the range follows the name's own assumptions. The margin shock is relative
+    because a fixed ±2pp halves a 4% retail margin but barely moves a 40% one.
+    Until 2026-12-04 the range was a flat ±15% around the base case.
+    """
     wacc = dcf_calculator.compute_wacc(cfg)
     base = dcf_calculator.compute_intrinsic_value(cfg, wacc=wacc)
     base_intrinsic = base["intrinsic_value"]
 
-    if not scenario_grid:
-        # sorted(): bij een negatieve basiswaarde gaf ×0.85/×1.15 fv_low > fv_high.
-        lo, hi = sorted((base_intrinsic * 0.85, base_intrinsic * 1.15))
-        return {
-            "fv_low": lo,
-            "fv_mid": base_intrinsic,
-            "fv_high": hi,
-            "details": {
-                "wacc": wacc,
-                "base_intrinsic": base_intrinsic,
-                "scenarios": None,
-            },
-        }
-
     bull_g = cfg.get("bull_growth_adj", 0.02)
     bear_g = cfg.get("bear_growth_adj", -0.04)
-    bull_m = cfg.get("bull_margin_adj", 0.02)
-    bear_m = cfg.get("bear_margin_adj", -0.02)
+    bull_m = cfg.get("bull_margin_rel", 0.10)
+    bear_m = cfg.get("bear_margin_rel", -0.10)
 
     growth_offsets = [bear_g, bear_g / 2, bull_g / 2, bull_g]
     margin_offsets = [bear_m, bear_m / 2, bull_m / 2, bull_m]
@@ -120,8 +115,8 @@ def compute_dcf_lens(cfg, scenario_grid=False):
         for m_off in margin_offsets:
             scen_cfg = dict(cfg)
             scen_cfg["revenue_growth"] = [g + g_off for g in base_growth]
-            scen_cfg["op_margins"] = [m + m_off for m in base_margins]
-            scen_cfg["terminal_margin"] = base_terminal_margin + m_off
+            scen_cfg["op_margins"] = [m * (1 + m_off) for m in base_margins]
+            scen_cfg["terminal_margin"] = base_terminal_margin * (1 + m_off)
             try:
                 scen_wacc = dcf_calculator.compute_wacc(scen_cfg)
                 price = dcf_calculator.compute_intrinsic_value(
@@ -422,14 +417,14 @@ def compute_multiples_lens(cfg):
     }
 
 
-def calculate_multi_lens_valuation(cfg, scenario_grid=False):
+def calculate_multi_lens_valuation(cfg):
     """Run all lenses and return the valuation_summary dict.
 
     Pure function — does not mutate cfg, does not persist anywhere. Caller
     is responsible for storing the summary back to the config.
     """
     lenses = {
-        "dcf":         compute_dcf_lens(cfg, scenario_grid=scenario_grid),
+        "dcf":         compute_dcf_lens(cfg),
         "multiples":   compute_multiples_lens(cfg),
         "historical":  compute_historical_lens(cfg),
         "reverse_dcf": compute_reverse_dcf_lens(cfg),
@@ -466,7 +461,6 @@ def calculate_multi_lens_valuation(cfg, scenario_grid=False):
     return {
         "calculated_at": datetime.now(UTC).isoformat(),
         "stock_price": price,
-        "scenario_grid": scenario_grid,
         "lenses": lenses,
         "weighted_fv_low":  round(weighted_low, 2),
         "weighted_fv_mid":  fv_mid_rounded,

@@ -224,8 +224,7 @@ def _calculate_valuation_impl(cfg, user_id: str | None = None):
 
 
 
-def _calculate_multi_lens_valuation_impl(ticker, scenario_grid=False,
-                                          user_id: str | None = None):
+def _calculate_multi_lens_valuation_impl(ticker, user_id: str | None = None):
     """Core logic for calculate_multi_lens_valuation: load cfg, run all
     lenses, persist summary, return JSON."""
     user_id = user_id or USER_ID
@@ -240,9 +239,7 @@ def _calculate_multi_lens_valuation_impl(ticker, scenario_grid=False,
     # Valuation uses only what the config already holds — no yfinance autofill.
     cfg.setdefault("ticker", ticker)
 
-    summary = valuation_lenses.calculate_multi_lens_valuation(
-        cfg, scenario_grid=scenario_grid
-    )
+    summary = valuation_lenses.calculate_multi_lens_valuation(cfg)
     cfg["valuation_summary"] = summary
     config_store.save_config(client, ticker, cfg, user_id=user_id)
     return json.dumps(summary, default=str)
@@ -301,7 +298,7 @@ def _refresh_all_valuations_impl(force: bool = False,
     def _refresh_one(ticker: str) -> str:
         cfg = dict(loaded[ticker])
         cfg.setdefault("ticker", ticker)
-        summary = valuation_lenses.calculate_multi_lens_valuation(cfg, scenario_grid=False)
+        summary = valuation_lenses.calculate_multi_lens_valuation(cfg)
         cfg["valuation_summary"] = summary
         config_store.save_config(client, ticker, cfg, user_id=user_id)
         return ticker
@@ -523,16 +520,15 @@ def _update_dcf_scenario_adjustments_impl(ticker: str, fields: dict,
                                             user_id: str | None = None) -> str:
     """Core logic for update_dcf_scenario_adjustments. Updates the bear/bull
     growth and margin adjustments which drive the DCF lens's fv_low/fv_high
-    range when scenario_grid=True.
+    range.
 
-    Valid keys: bear_growth_adj, bear_margin_adj, bull_growth_adj, bull_margin_adj.
-    All values must be floats. Typical magnitudes are small (±0.01 to ±0.05).
-    Bear keys are usually negative, bull keys positive.
+    Valid keys: bear_growth_adj, bull_growth_adj (percentage points added to
+    revenue_growth, typical ±0.01 to ±0.05) and bear_margin_rel,
+    bull_margin_rel (fraction of op_margins, default ±0.10). Bear keys are
+    usually negative, bull keys positive.
 
-    These adjustments are added to revenue_growth and op_margins to build a
-    4x4 scenario grid. The DCF lens takes min/max of all scenarios as
-    fv_low/fv_high. Only effective when calling calculate_multi_lens_valuation
-    with scenario_grid=True.
+    Together they build a 4x4 scenario grid. The DCF lens takes min/max of all scenarios as
+    fv_low/fv_high.
     """
     user_id = user_id or USER_ID
     client = get_supabase_client()
@@ -540,7 +536,7 @@ def _update_dcf_scenario_adjustments_impl(ticker: str, fields: dict,
     if cfg is None:
         return json.dumps({"error": f"{ticker.upper()} not found on watchlist"})
 
-    valid_keys = {"bear_growth_adj", "bear_margin_adj", "bull_growth_adj", "bull_margin_adj"}
+    valid_keys = {"bear_growth_adj", "bull_growth_adj", "bear_margin_rel", "bull_margin_rel"}
     unknown = sorted(k for k in fields if k not in valid_keys)
     if unknown:
         return json.dumps({
@@ -561,9 +557,9 @@ def _update_dcf_scenario_adjustments_impl(ticker: str, fields: dict,
     config_store.save_config(client, ticker, cfg, user_id=user_id)
     return json.dumps({
         "bear_growth_adj": cfg.get("bear_growth_adj"),
-        "bear_margin_adj": cfg.get("bear_margin_adj"),
         "bull_growth_adj": cfg.get("bull_growth_adj"),
-        "bull_margin_adj": cfg.get("bull_margin_adj"),
+        "bear_margin_rel": cfg.get("bear_margin_rel"),
+        "bull_margin_rel": cfg.get("bull_margin_rel"),
     }, default=str)
 
 
@@ -1060,7 +1056,7 @@ def calculate_valuation(config: dict) -> str:
 
 
 @mcp.tool()
-def calculate_multi_lens_valuation(ticker: str, scenario_grid: bool = False) -> str:
+def calculate_multi_lens_valuation(ticker: str) -> str:
     """Run multi-lens fair value (DCF + Trading Multiples + Reverse DCF)
     for a watchlist ticker and persist the summary to Supabase.
 
@@ -1069,15 +1065,15 @@ def calculate_multi_lens_valuation(ticker: str, scenario_grid: bool = False) -> 
 
     Args:
         ticker: Stock ticker symbol (e.g. "ABT")
-        scenario_grid: If True, run a 4x4 bull/bear DCF scenario grid for
-            the DCF lens fv_low/fv_high. Default False uses ±15% bands
-            around the base intrinsic.
+
+    The DCF lens range (fv_low/fv_high) is the min/max of a 4x4 bear/bull
+    grid on revenue growth and operating margin.
 
     Returns:
         JSON valuation_summary dict. See spec for schema.
     """
     try:
-        return _calculate_multi_lens_valuation_impl(ticker, scenario_grid)
+        return _calculate_multi_lens_valuation_impl(ticker)
     except Exception as e:
         return json.dumps({"error": str(e)})
 
@@ -1243,27 +1239,24 @@ def update_dcf_scenario_adjustments(ticker: str, fields: dict) -> str:
     """Adjust the DCF bear/bull scenario adjustments that drive the DCF lens's
     fv_low/fv_high range (and the football-field bar width).
 
-    The DCF lens has two range modes:
-      - scenario_grid=False (default): hardcoded ±15% around base intrinsic
-      - scenario_grid=True: runs 4×4 grid of bear/bull scenarios using these
-        adjustments and takes min/max as fv_low/fv_high
+    The DCF lens runs a 4×4 grid of bear/bull scenarios using these
+    adjustments and takes min/max as fv_low/fv_high.
 
     This tool updates the per-ticker bear/bull adjustments. Call
-    `calculate_multi_lens_valuation(ticker, scenario_grid=True)` afterwards
-    to see the new range.
+    `calculate_multi_lens_valuation(ticker)` afterwards to see the new range.
 
     Args:
         ticker: Stock ticker (e.g. "AMZN")
         fields: Dict with any of these keys (all optional, but must be numbers):
-            bear_growth_adj   (typical: -0.04 — subtract 4pp from revenue growth)
-            bear_margin_adj   (typical: -0.02 — subtract 2pp from op margin)
-            bull_growth_adj   (typical:  0.02 — add 2pp to revenue growth)
-            bull_margin_adj   (typical:  0.02 — add 2pp to op margin)
+            bear_growth_adj   (default -0.04 — subtract 4pp from revenue growth)
+            bull_growth_adj   (default  0.02 — add 2pp to revenue growth)
+            bear_margin_rel   (default -0.10 — op margin × 0.90)
+            bull_margin_rel   (default  0.10 — op margin × 1.10)
             Examples:
                 {"bear_growth_adj": -0.06}                      # more pessimistic bear
-                {"bull_growth_adj": 0.04, "bull_margin_adj": 0.03}  # more aggressive bull
-                {"bear_growth_adj": -0.04, "bear_margin_adj": -0.02,
-                 "bull_growth_adj":  0.02, "bull_margin_adj":  0.02}  # full reset
+                {"bear_margin_rel": -0.20}                      # margin can fall by a fifth
+                {"bear_growth_adj": -0.04, "bull_growth_adj": 0.02,
+                 "bear_margin_rel": -0.10, "bull_margin_rel": 0.10}  # full reset
 
     Returns:
         JSON dict with the current values for all four adjustments after the

@@ -29,8 +29,8 @@ def make_cfg(**overrides):
         "securities": 0,
         "bull_growth_adj": 0.02,
         "bear_growth_adj": -0.04,
-        "bull_margin_adj": 0.02,
-        "bear_margin_adj": -0.02,
+        "bull_margin_rel": 0.10,
+        "bear_margin_rel": -0.10,
         "peers": [],
     }
     cfg.update(overrides)
@@ -507,17 +507,6 @@ def test_save_config_allows_intentional_empty_lens_weights():
 import valuation_lenses
 
 
-def test_dcf_lens_basic_returns_band_around_intrinsic():
-    cfg = make_cfg()
-    lens = valuation_lenses.compute_dcf_lens(cfg, scenario_grid=False)
-    base = lens["details"]["base_intrinsic"]
-    assert lens["fv_mid"] == pytest.approx(base, rel=1e-9)
-    assert lens["fv_low"] == pytest.approx(base * 0.85, rel=1e-9)
-    assert lens["fv_high"] == pytest.approx(base * 1.15, rel=1e-9)
-    assert lens["details"]["scenarios"] is None
-    assert lens["details"]["wacc"] > 0
-
-
 def test_dcf_lens_basic_intrinsic_positive_for_sample_cfg():
     cfg = make_cfg()
     lens = valuation_lenses.compute_dcf_lens(cfg)
@@ -525,9 +514,11 @@ def test_dcf_lens_basic_intrinsic_positive_for_sample_cfg():
     assert lens["fv_low"] < lens["fv_mid"] < lens["fv_high"]
 
 
-def test_dcf_lens_scenario_grid_uses_bull_bear_adjustments():
+def test_dcf_lens_range_is_the_bull_bear_grid():
+    """No flat ±15% any more: the range is always the 4x4 grid."""
     cfg = make_cfg()
-    lens = valuation_lenses.compute_dcf_lens(cfg, scenario_grid=True)
+    lens = valuation_lenses.compute_dcf_lens(cfg)
+    assert lens["details"]["wacc"] > 0
     assert lens["details"]["scenarios"] is not None
     scenarios = lens["details"]["scenarios"]
     assert len(scenarios) == 16  # 4 growth offsets * 4 margin offsets
@@ -541,10 +532,26 @@ def test_dcf_lens_scenario_grid_uses_bull_bear_adjustments():
 def test_dcf_lens_scenario_grid_default_adjustments_when_missing():
     cfg = make_cfg()
     for key in ("bull_growth_adj", "bear_growth_adj",
-                "bull_margin_adj", "bear_margin_adj"):
+                "bull_margin_rel", "bear_margin_rel"):
         cfg.pop(key, None)
-    lens = valuation_lenses.compute_dcf_lens(cfg, scenario_grid=True)
+    lens = valuation_lenses.compute_dcf_lens(cfg)
     assert len(lens["details"]["scenarios"]) == 16
+
+
+def test_dcf_lens_margin_shock_is_relative_to_the_margin():
+    """bear_margin_rel scales the margin (× 0.5 here), it does not subtract
+    points: a thin-margin name must not lose its whole margin to a -2pp."""
+    import dcf_calculator
+    cfg = make_cfg(bear_growth_adj=0.0, bull_growth_adj=0.0,
+                   bear_margin_rel=-0.5, bull_margin_rel=0.0)
+    lens = valuation_lenses.compute_dcf_lens(cfg)
+    halved = dict(cfg)
+    halved["op_margins"] = [m * 0.5 for m in cfg["op_margins"]]
+    halved["terminal_margin"] = cfg.get("terminal_margin", cfg["op_margins"][-1]) * 0.5
+    expected = dcf_calculator.compute_intrinsic_value(
+        halved, wacc=dcf_calculator.compute_wacc(halved))["intrinsic_value"]
+    assert lens["fv_low"] == pytest.approx(expected, rel=1e-9)
+    assert lens["fv_high"] == pytest.approx(lens["fv_mid"], rel=1e-9)
 
 
 def test_reverse_dcf_lens_anchors_at_stock_price():
@@ -1010,7 +1017,7 @@ def test_round_trip_calculate_and_persist(monkeypatch):
     monkeypatch.setattr(mcp_server, "_live_quote", lambda ticker: None)
 
     import json as _json
-    result_json = mcp_server._calculate_multi_lens_valuation_impl("TEST", scenario_grid=False)
+    result_json = mcp_server._calculate_multi_lens_valuation_impl("TEST")
     result = _json.loads(result_json)
     expected_mid = result["weighted_fv_mid"]
 

@@ -2502,9 +2502,9 @@ def build_config(ticker, financials, stock_price, market_cap, shares_yahoo,
         "hist_shares": [v or 0 for v in (financials["shares"] or [])],
 
         "bull_growth_adj": 0.02,
-        "bull_margin_adj": 0.02,
         "bear_growth_adj": -0.04,
-        "bear_margin_adj": -0.02,
+        "bull_margin_rel": 0.10,
+        "bear_margin_rel": -0.10,
 
         "peers": peers,
     }
@@ -3060,9 +3060,9 @@ def write_config(cfg, output_path):
     lines.append(f"    # SCENARIO ADJUSTMENTS")
     lines.append(f"    # {'─' * 46}")
     lines.append(f"    'bull_growth_adj': {cfg['bull_growth_adj']},")
-    lines.append(f"    'bull_margin_adj': {cfg['bull_margin_adj']},")
     lines.append(f"    'bear_growth_adj': {cfg['bear_growth_adj']},")
-    lines.append(f"    'bear_margin_adj': {cfg['bear_margin_adj']},")
+    lines.append(f"    'bull_margin_rel': {cfg['bull_margin_rel']},")
+    lines.append(f"    'bear_margin_rel': {cfg['bear_margin_rel']},")
     lines.append(f"")
 
     # Peers

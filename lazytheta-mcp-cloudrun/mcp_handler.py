@@ -55,7 +55,6 @@ async def _tool_calculate_valuation(user_id: str, args: dict) -> Any:
 async def _tool_calculate_multi_lens_valuation(user_id: str, args: dict) -> Any:
     return mcp_server._calculate_multi_lens_valuation_impl(
         ticker=args["ticker"],
-        scenario_grid=args.get("scenario_grid", False),
         user_id=user_id,
     )
 
@@ -299,7 +298,6 @@ TOOLS: list[dict] = [
             "type": "object",
             "properties": {
                 "ticker": {"type": "string"},
-                "scenario_grid": {"type": "boolean", "default": False},
             },
             "required": ["ticker"],
         },
@@ -410,11 +408,11 @@ TOOLS: list[dict] = [
         "name": "update_dcf_scenario_adjustments",
         "description": (
             "Adjust the DCF bear/bull scenario adjustments that drive the "
-            "DCF lens's fv_low/fv_high range when scenario_grid=True. "
-            "Valid keys: bear_growth_adj, bear_margin_adj, bull_growth_adj, "
-            "bull_margin_adj. All values must be numbers (typical magnitudes "
-            "±0.01 to ±0.05). Bear keys are usually negative, bull keys "
-            "positive. Call calculate_multi_lens_valuation(scenario_grid=True) "
+            "DCF lens's fv_low/fv_high range (4x4 grid, min/max). "
+            "Valid keys: bear_growth_adj, bull_growth_adj (pp added to revenue "
+            "growth, defaults -0.04/+0.02) and bear_margin_rel, bull_margin_rel "
+            "(fraction of the op margin, defaults -0.10/+0.10). Bear keys are "
+            "usually negative, bull keys positive. Call calculate_multi_lens_valuation "
             "afterwards to see the new range."
         ),
         "inputSchema": {
@@ -424,8 +422,8 @@ TOOLS: list[dict] = [
                 "fields": {
                     "type": "object",
                     "description": (
-                        "Dict with any of: bear_growth_adj, bear_margin_adj, "
-                        "bull_growth_adj, bull_margin_adj — all floats"
+                        "Dict with any of: bear_growth_adj, bull_growth_adj, "
+                        "bear_margin_rel, bull_margin_rel — all floats"
                     ),
                 },
             },
