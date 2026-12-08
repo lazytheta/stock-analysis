@@ -601,7 +601,7 @@ def _earnings_history(ticker):
     earnings_history table, ascending. The Supabase client comes from
     session state, as in _overview_prices."""
     client = st.session_state["supabase_client"]
-    return earnings_history.load(client, ticker)
+    return earnings_history.load_or_fetch(client, ticker)
 
 
 @st.cache_data(ttl=86400, show_spinner=False)

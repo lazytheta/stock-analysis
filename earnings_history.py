@@ -126,3 +126,21 @@ def load(client, ticker) -> list:
                 r[key] = _number(r[key])
         out.append(r)
     return out
+
+
+def load_or_fetch(client, ticker, fetch=None) -> list:
+    """Stored rows, or -- when none are stored yet (a ticker added since the
+    nightly job last ran) -- Nasdaq's last four quarters fetched live, so
+    the Earnings tab is filled from the first view. Live rows are not
+    stored: the app can only read this table; the job upserts them."""
+    rows = load(client, ticker)
+    if rows or not quotes._nasdaq_symbol_ok(ticker):
+        return rows
+    try:
+        live = _fetch_ticker(ticker, fetch=fetch)
+    except Exception as e:
+        logger.info("live earnings history for %s unavailable: %s", ticker, e)
+        return rows
+    return sorted(({k: r[k] for k in ("fiscal_qtr_end", "date_reported", "eps",
+                                       "eps_consensus", "surprise_pct", "source")}
+                   for r in live), key=lambda r: r["fiscal_qtr_end"])

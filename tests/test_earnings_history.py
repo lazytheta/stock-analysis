@@ -143,3 +143,41 @@ def test_job_exits_nonzero_only_when_every_price_ticker_failed(monkeypatch):
     code = _run_script(monkeypatch, {"tickers": 2, "rows": 0, "errors": ["A", "B"]},
                        lambda c: {"tickers": 1, "rows": 4, "errors": []})
     assert code == 1
+
+
+def _nasdaq_rows():
+    return _payload([
+        {"fiscalQtrEnd": "Sep 2026", "dateReported": "10/20/2026", "eps": "0.71",
+         "consensusForecast": "0.66", "percentageSurprise": "7.58"},
+        {"fiscalQtrEnd": "Jun 2026", "dateReported": "7/21/2026", "eps": "0.6",
+         "consensusForecast": "0.6", "percentageSurprise": "0"}])
+
+
+def test_load_or_fetch_prefers_stored_rows():
+    stored = [{"fiscal_qtr_end": "2026-07-31", "eps": 1.2}]
+    calls = []
+    out = eh.load_or_fetch(FakeClient({("data", "earnings_history"): lambda t: stored}),
+                           "NFLX", fetch=lambda u: calls.append(u) or _nasdaq_rows())
+    assert out[0]["eps"] == 1.2 and calls == []
+
+
+def test_load_or_fetch_goes_live_when_nothing_is_stored():
+    out = eh.load_or_fetch(FakeClient({("data", "earnings_history"): lambda t: []}),
+                           "IBKR", fetch=lambda u: _nasdaq_rows())
+    assert [r["fiscal_qtr_end"] for r in out] == ["2026-06-30", "2026-09-30"]
+    assert out[1]["eps"] == 0.71 and out[1]["eps_consensus"] == 0.66
+    assert "ticker" not in out[0]
+
+
+def test_load_or_fetch_survives_nasdaq_failure_and_skips_non_us():
+    def boom(u):
+        raise OSError("403")
+    client = FakeClient({("data", "earnings_history"): lambda t: []})
+    assert eh.load_or_fetch(client, "IBKR", fetch=boom) == []
+    calls = []
+    assert eh.load_or_fetch(client, "RMS.PA", fetch=lambda u: calls.append(u)) == []
+    assert calls == []
+
+
+def test_app_uses_live_fallback():
+    assert "earnings_history.load_or_fetch(client, ticker)" in (REPO / "streamlit_app.py").read_text()
