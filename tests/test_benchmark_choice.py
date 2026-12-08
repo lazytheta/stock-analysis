@@ -70,20 +70,10 @@ def test_index_return_since_starts_at_the_first_close_on_or_after():
     assert streamlit_app._index_return_since({}, date(2026, 7, 28)) is None
 
 
-def test_strategy_pill_gap_days_and_too_early():
-    html = streamlit_app._strategy_vs_index_pill_html(
-        2.0, 5.1, date(2026, 7, 28), date(2026, 12, 8), THEME, name="MSCI ACWI")
-    assert "Strategy since Jul 28 vs MSCI ACWI" in html and "-3.1 pts" in html
-    assert "(133 d, early)" in html and "too early to judge until Jan 24" in html
-    assert "#a00" in html
-    late = streamlit_app._strategy_vs_index_pill_html(
-        8.0, 5.0, date(2026, 1, 1), date(2026, 12, 8), THEME)
-    assert "+3.0 pts" in late and "early" not in late and "#0a0" in late
-    assert streamlit_app._strategy_vs_index_pill_html(None, 5.0, date(2026, 7, 28),
-                                                      date(2026, 12, 8), THEME) == ""
-
-
-def test_portfolio_hero_carries_the_strategy_pill():
-    hero = SRC[SRC.index("# YTD against the chosen benchmark"):]
-    hero = hero[:hero.index("_broker_pills = \"\"")]
-    assert "_strategy_vs_index_pill_html(" in hero and "_dietz_return(" in hero
+def test_portfolio_judges_the_strategy_on_new_buys_only():
+    """Not the whole-portfolio return since the start: that one carries the
+    old positions' wind-down. The lots bought since the start, as on Results."""
+    assert "_strategy_vs_index_pill_html" not in SRC
+    block = SRC[SRC.index("_new_buys_pill = \"\""):SRC.index("def _portfolio_cards():")]
+    assert "since=_nb_start" in block and "_track_record_rows(" in block
+    assert "f'{_new_buys_pill}'" in SRC

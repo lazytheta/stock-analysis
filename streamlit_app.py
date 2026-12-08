@@ -684,30 +684,6 @@ def _index_return_since(closes: dict, start) -> float | None:
     return (closes[max(closes)] / first - 1) * 100 if first else None
 
 
-STRATEGY_JUDGE_DAYS = 180   # owner: judge the new strategy after about half a year
-
-
-def _strategy_vs_index_pill_html(ret: float | None, idx_ret: float | None, start,
-                                 today, theme: dict, name: str = "SPY") -> str:
-    """The portfolio since the strategy start (deposits removed, the same
-    Dietz as "Since ..." on Results) against the benchmark over the same
-    days, with the day count and when it can be judged."""
-    if ret is None or idx_ret is None or start is None:
-        return ""
-    gap = ret - idx_ret
-    days = (today - start).days
-    color = theme["accent"] if gap >= 0 else theme["red"]
-    judge = start + timedelta(days=STRATEGY_JUDGE_DAYS)
-    when = (f"too early to judge until {judge:%b %-d}" if days < STRATEGY_JUDGE_DAYS
-            else "long enough to judge")
-    tip = (f"Portfolio return since {start:%b %-d} (deposits removed) {ret:+.1f}% "
-           f"against {name} price return over the same {days} days {idx_ret:+.1f}%; {when}.")
-    return (f'<span class="stat-pill" title="{tip}" style="cursor:help">'
-            f'Strategy since {start:%b %-d} vs {name} <b style="color:{color}">{gap:+.1f} pts</b> '
-            f'<span style="color:{color}">({days} d{", early" if days < STRATEGY_JUDGE_DAYS else ""})</span>'
-            f'</span>')
-
-
 def _track_record_pill_html(rows: list, theme: dict, label: str | None = None,
                             name: str = "SPY") -> str:
     """De ene stat-pil die zegt wat je had kunnen hebben: "vs SPY -$25,661".
@@ -9411,6 +9387,30 @@ elif page == "Portfolio":
             save_user_prefs(_sb_client, _prefs_now)
             st.rerun()
 
+    # The new strategy, judged on what it bought: every lot bought since the
+    # strategy start against the benchmark over that lot's own days -- the
+    # "New buys vs" pill on Results. The whole-portfolio return since the
+    # start also carries the wind-down of the old positions (TTD, IBIT, PEP:
+    # about -8 of the -11.5 pts on 2026-12-08), so it does not judge the
+    # strategy. Built once per run, not on the cards' 30-second timer:
+    # converting every trade to euros is the slow part.
+    _new_buys_pill = ""
+    _nb_start = _strategy_start()
+    if _nb_start:
+        try:
+            _nb_bench = _benchmark()
+            _nb_cb = (cost_basis if portfolio_view == "Overview" else
+                      {t: d for t, d in cost_basis.items() if d.get("broker") == portfolio_view})
+            if _eur:
+                _nb_cb = reporting_currency.to_eur_cost_basis(_nb_cb, _eur_rate, _eur_hist)
+            st.session_state["_money_sym"] = "€" if _eur else "$"
+            _new_buys_pill = _track_record_pill_html(
+                _track_record_rows(_nb_cb, _bench_closes(_nb_bench, (_eur_hist, _eur_rate) if _eur else None),
+                                   date.today(), since=_nb_start),
+                T, label=f"New buys vs {_nb_bench} (since {_nb_start:%b %d})", name=_nb_bench)
+        except Exception as e:
+            logger.warning("Portfolio new-buys pill unavailable: %s", e)
+
     @st.fragment(run_every=timedelta(seconds=30))
     def _portfolio_cards():
         # Fetch fresh prices + account balances (every connected broker, since
@@ -9496,13 +9496,6 @@ elif page == "Portfolio":
                     _chained_returns(_pf_series, _pf_transfers)[1].get(date.today().year),
                     _index_ytd_return(_bench_closes(_pf_bench, _pf_eur), date.today()),
                     T, name=_pf_bench)
-            _pf_strat = _strategy_start()
-            if _pf_series and _pf_strat:
-                # The new strategy, judged the way Results' "Since ..." does.
-                _ytd_bench_pill += _strategy_vs_index_pill_html(
-                    _dietz_return(_pf_series, _pf_transfers, _pf_strat),
-                    _index_return_since(_bench_closes(_pf_bench, _pf_eur), _pf_strat),
-                    _pf_strat, date.today(), T, name=_pf_bench)
         except Exception as e:
             logger.warning("Portfolio YTD vs benchmark unavailable: %s", e)
 
@@ -9525,6 +9518,7 @@ elif page == "Portfolio":
             f'<span class="stat-pill">Cash <b>{_money(cash)}</b></span>'
             f'{_broker_pills}'
             f'{_ytd_bench_pill}'
+            f'{_new_buys_pill}'
             f'</div>'
             f'</div>',
             unsafe_allow_html=True,
