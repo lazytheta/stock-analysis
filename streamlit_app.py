@@ -287,13 +287,15 @@ def _currency_control(page_key):
 
 
 # The index the return figures on Results and Portfolio are measured against
-# (owner, 2026-12-08). URTH is iShares MSCI World, listed in dollars; in euro
-# mode it converts at each day's rate, like SPY.
-BENCHMARKS = {"SPY": "SPY", "MSCI World": "URTH"}
+# (owner, 2026-12-08). URTH is iShares MSCI World and ACWI iShares MSCI ACWI
+# (developed + emerging, the closest to the owner's Amundi All Country World,
+# WEBN, which has no Yahoo symbol); both are listed in dollars and in euro
+# mode convert at each day's rate, like SPY.
+BENCHMARKS = {"SPY": "SPY", "MSCI World": "URTH", "MSCI ACWI": "ACWI"}
 
 
 def _benchmark():
-    """"SPY" or "MSCI World" from user_prefs, SPY when unset."""
+    """A BENCHMARKS name from user_prefs, SPY when unset."""
     if "_benchmark" not in st.session_state:
         b = load_user_prefs(_sb_client).get("benchmark")
         st.session_state["_benchmark"] = b if b in BENCHMARKS else "SPY"
@@ -308,7 +310,8 @@ def _set_benchmark(name):
 
 
 def _benchmark_control(page_key):
-    """The SPY | MSCI World switch. One preference for every page that uses it."""
+    """The SPY | MSCI World | MSCI ACWI switch. One preference for every page
+    that uses it."""
     cur = _benchmark()
     pick = st.segmented_control(
         "Benchmark", list(BENCHMARKS), default=cur,
@@ -670,6 +673,39 @@ def _ytd_vs_index_pill_html(ytd_ret: float | None, idx_ret: float | None,
             f'deposits removed) minus {name} price return since Jan 1" style="cursor:help">'
             f'YTD vs {name} <b style="color:{color}">{gap:+.1f} pts</b> '
             f'<span style="color:{color}">({name} {idx_ret:+.1f}%)</span></span>')
+
+
+def _index_return_since(closes: dict, start) -> float | None:
+    """Price return in % from the first close on or after `start` to the
+    latest close; None without both."""
+    if not closes:
+        return None
+    first = next((closes[d] for d in sorted(closes) if d >= start), None)
+    return (closes[max(closes)] / first - 1) * 100 if first else None
+
+
+STRATEGY_JUDGE_DAYS = 180   # owner: judge the new strategy after about half a year
+
+
+def _strategy_vs_index_pill_html(ret: float | None, idx_ret: float | None, start,
+                                 today, theme: dict, name: str = "SPY") -> str:
+    """The portfolio since the strategy start (deposits removed, the same
+    Dietz as "Since ..." on Results) against the benchmark over the same
+    days, with the day count and when it can be judged."""
+    if ret is None or idx_ret is None or start is None:
+        return ""
+    gap = ret - idx_ret
+    days = (today - start).days
+    color = theme["accent"] if gap >= 0 else theme["red"]
+    judge = start + timedelta(days=STRATEGY_JUDGE_DAYS)
+    when = (f"too early to judge until {judge:%b %-d}" if days < STRATEGY_JUDGE_DAYS
+            else "long enough to judge")
+    tip = (f"Portfolio return since {start:%b %-d} (deposits removed) {ret:+.1f}% "
+           f"against {name} price return over the same {days} days {idx_ret:+.1f}%; {when}.")
+    return (f'<span class="stat-pill" title="{tip}" style="cursor:help">'
+            f'Strategy since {start:%b %-d} vs {name} <b style="color:{color}">{gap:+.1f} pts</b> '
+            f'<span style="color:{color}">({days} d{", early" if days < STRATEGY_JUDGE_DAYS else ""})</span>'
+            f'</span>')
 
 
 def _track_record_pill_html(rows: list, theme: dict, label: str | None = None,
@@ -9060,7 +9096,7 @@ elif page == "Portfolio":
     # "does this match what my broker shows me", which is the only way to check
     # the combined figure is right. Both are worth keeping, so pick one rather
     # than replacing the old view with the sum.
-    _c_view, _c_bench, _c_ccy = st.columns([5, 2, 1])
+    _c_view, _c_bench, _c_ccy = st.columns([4, 3, 1])
     with _c_view:
         portfolio_view = _broker_view_control("Portfolio")
     with _c_bench:
@@ -9460,6 +9496,13 @@ elif page == "Portfolio":
                     _chained_returns(_pf_series, _pf_transfers)[1].get(date.today().year),
                     _index_ytd_return(_bench_closes(_pf_bench, _pf_eur), date.today()),
                     T, name=_pf_bench)
+            _pf_strat = _strategy_start()
+            if _pf_series and _pf_strat:
+                # The new strategy, judged the way Results' "Since ..." does.
+                _ytd_bench_pill += _strategy_vs_index_pill_html(
+                    _dietz_return(_pf_series, _pf_transfers, _pf_strat),
+                    _index_return_since(_bench_closes(_pf_bench, _pf_eur), _pf_strat),
+                    _pf_strat, date.today(), T, name=_pf_bench)
         except Exception as e:
             logger.warning("Portfolio YTD vs benchmark unavailable: %s", e)
 
@@ -10750,7 +10793,7 @@ elif page == "Results":
     # cards are built per position, so they narrow cleanly. Net liq history and
     # deposits do not: Trading 212 exposes neither, so those two blocks stay
     # single-broker and say which one they are showing.
-    _c_view, _c_bench, _c_ccy = st.columns([5, 2, 1])
+    _c_view, _c_bench, _c_ccy = st.columns([4, 3, 1])
     with _c_view:
         _res_view = _broker_view_control("Results")
     with _c_bench:
@@ -10985,9 +11028,8 @@ elif page == "Results":
                   pct_change = ((last_close - first_close) / first_close * 100) if first_close else 0
               try:
                   _spy = _bench_closes(_bench, (_res_hist, _res_rate) if _res_eur else None)
-                  _spy_start = next((_spy[d] for d in sorted(_spy) if d >= _strat), None)
-                  if _spy and _spy_start:
-                      _spy_pct = (_spy[max(_spy)] / _spy_start - 1) * 100
+                  _spy_pct = _index_return_since(_spy, _strat)
+                  if _spy_pct is not None:
                       _days = (date.today() - _strat).days
                       _bench_txt = (f' · {_bench} {"+" if _spy_pct >= 0 else ""}{_spy_pct:.1f}% '
                                     f'over the same {_days} days'

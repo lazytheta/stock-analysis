@@ -12,7 +12,8 @@ THEME = {"accent": "#0a0", "red": "#a00", "text": "#000", "text_muted": "#888"}
 
 
 def test_msci_world_is_urth():
-    assert streamlit_app.BENCHMARKS == {"SPY": "SPY", "MSCI World": "URTH"}
+    assert streamlit_app.BENCHMARKS["MSCI World"] == "URTH"
+    assert list(streamlit_app.BENCHMARKS)[0] == "SPY"
 
 
 def test_bench_closes_fetches_the_chosen_symbol(monkeypatch):
@@ -57,3 +58,32 @@ def test_results_and_portfolio_both_have_the_switch_and_share_the_math():
     assert SRC.count("_chained_returns(") >= 3      # definition + Results + Portfolio
     assert SRC.count("_return_history(") >= 3
     assert "_cached_spy_closes" not in SRC
+
+
+def test_acwi_is_the_third_choice():
+    assert streamlit_app.BENCHMARKS["MSCI ACWI"] == "ACWI"
+
+
+def test_index_return_since_starts_at_the_first_close_on_or_after():
+    closes = {date(2026, 7, 25): 90.0, date(2026, 7, 29): 100.0, date(2026, 12, 7): 110.0}
+    assert streamlit_app._index_return_since(closes, date(2026, 7, 28)) == pytest.approx(10.0)
+    assert streamlit_app._index_return_since({}, date(2026, 7, 28)) is None
+
+
+def test_strategy_pill_gap_days_and_too_early():
+    html = streamlit_app._strategy_vs_index_pill_html(
+        2.0, 5.1, date(2026, 7, 28), date(2026, 12, 8), THEME, name="MSCI ACWI")
+    assert "Strategy since Jul 28 vs MSCI ACWI" in html and "-3.1 pts" in html
+    assert "(133 d, early)" in html and "too early to judge until Jan 24" in html
+    assert "#a00" in html
+    late = streamlit_app._strategy_vs_index_pill_html(
+        8.0, 5.0, date(2026, 1, 1), date(2026, 12, 8), THEME)
+    assert "+3.0 pts" in late and "early" not in late and "#0a0" in late
+    assert streamlit_app._strategy_vs_index_pill_html(None, 5.0, date(2026, 7, 28),
+                                                      date(2026, 12, 8), THEME) == ""
+
+
+def test_portfolio_hero_carries_the_strategy_pill():
+    hero = SRC[SRC.index("# YTD against the chosen benchmark"):]
+    hero = hero[:hero.index("_broker_pills = \"\"")]
+    assert "_strategy_vs_index_pill_html(" in hero and "_dietz_return(" in hero
