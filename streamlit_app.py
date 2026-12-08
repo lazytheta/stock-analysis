@@ -286,6 +286,39 @@ def _currency_control(page_key):
     return new
 
 
+# The index the return figures on Results and Portfolio are measured against
+# (owner, 2026-12-08). URTH is iShares MSCI World, listed in dollars; in euro
+# mode it converts at each day's rate, like SPY.
+BENCHMARKS = {"SPY": "SPY", "MSCI World": "URTH"}
+
+
+def _benchmark():
+    """"SPY" or "MSCI World" from user_prefs, SPY when unset."""
+    if "_benchmark" not in st.session_state:
+        b = load_user_prefs(_sb_client).get("benchmark")
+        st.session_state["_benchmark"] = b if b in BENCHMARKS else "SPY"
+    return st.session_state["_benchmark"]
+
+
+def _set_benchmark(name):
+    prefs = load_user_prefs(_sb_client)
+    prefs["benchmark"] = name
+    save_user_prefs(_sb_client, prefs)
+    st.session_state["_benchmark"] = name
+
+
+def _benchmark_control(page_key):
+    """The SPY | MSCI World switch. One preference for every page that uses it."""
+    cur = _benchmark()
+    pick = st.segmented_control(
+        "Benchmark", list(BENCHMARKS), default=cur,
+        key=f"benchmark_{page_key}", label_visibility="collapsed")
+    if pick and pick != cur:
+        _set_benchmark(pick)
+        return pick
+    return cur
+
+
 @st.cache_data(ttl=86400, show_spinner=False)
 def _cached_ceo_photo(name, company):
     import ceo_photo
@@ -300,6 +333,79 @@ def _usd_per_eur_now():
 @st.cache_data(ttl=86400, show_spinner=False)
 def _eur_fx_history():
     return gather_data.fetch_fx_history("EUR", years=10)
+
+
+def _return_history(view, eur=None):
+    """(net liq series, yearly transfers) for a broker view, in the reporting
+    currency; eur=(history, rate_now) in euro mode. Shared by Results and the
+    Portfolio hero so both compute YTD from the same data. Cached in session
+    state per view (and per currency for the transfers): Overview adds every
+    broker's curve, a broker tab shows only its own. A failed fetch gives
+    (None, {}) and is not retried until the session restarts, as before.
+    """
+    nl_key = f"net_liq_all::{view}"
+    tr_key = f"yearly_transfers::{view}::{'EUR' if eur else 'USD'}"
+    if nl_key not in st.session_state:
+        try:
+            with st.spinner("Loading full net liq history..."):
+                with load_profiler.timed("net liq history (all)"):
+                    st.session_state[nl_key] = (
+                        fetch_all_net_liq_history("all") if view == "Overview"
+                        else fetch_net_liq_history("all"))
+        except Exception as e:
+            if not _is_auth_error(e):
+                logger.warning("Net liq history fetch failed: %s", e)
+                log_error_with_trace("PORTFOLIO_ERROR", e, page="Portfolio", metadata={"component": "net_liq_history"})
+            st.session_state[nl_key] = None
+    if tr_key not in st.session_state:
+        try:
+            with st.spinner("Loading cash transfer history..."):
+                with load_profiler.timed("yearly transfers"):
+                    tr_eur = (eur[1], eur[0]) if eur else None
+                    st.session_state[tr_key] = (
+                        fetch_all_yearly_transfers(tr_eur) if view == "Overview"
+                        else fetch_yearly_transfers(tr_eur))
+        except Exception as e:
+            if not _is_auth_error(e):
+                logger.warning("Yearly transfers fetch failed: %s", e)
+                log_error_with_trace("PORTFOLIO_ERROR", e, page="Portfolio", metadata={"component": "yearly_transfers"})
+            st.session_state[tr_key] = {}
+    # The curve is fetched in USD and divided per day by that day's rate:
+    # exact, since Trading 212's part was converted to USD with the same ECB
+    # series.
+    series = st.session_state.get(nl_key)
+    if eur and series:
+        series = reporting_currency.series_to_eur(series, eur[0], eur[1])
+    return series, st.session_state.get(tr_key) or {}
+
+
+def _chained_returns(series, transfers):
+    """({year: {month: %}}, {year: %}): Simple Dietz per month on the net liq
+    curve, deposits removed in the month they came, chained into years. The
+    YTD on Results and on the Portfolio hero both come from here."""
+    df = pd.DataFrame(series)
+    df["time"] = _to_time_col(df["time"])
+    df = df.sort_values("time")
+    df["year"] = df["time"].dt.year
+    df["month"] = df["time"].dt.month
+    month_close = df.groupby(["year", "month"])["close"].last()
+    periods = list(month_close.index)
+    monthly = {}
+    for i in range(1, len(periods)):
+        sv = month_close[periods[i - 1]]
+        ev = month_close[periods[i]]
+        yr, mo = periods[i]
+        yt = (transfers or {}).get(yr, {})
+        md = yt.get("months", {}).get(mo, 0) if isinstance(yt, dict) else 0
+        dn = sv + 0.5 * md
+        monthly.setdefault(yr, {})[mo] = (ev - sv - md) / dn * 100 if dn > 0 else 0.0
+    yearly = {}
+    for yr, months in monthly.items():
+        factor = 1.0
+        for mo in sorted(months):
+            factor *= (1 + months[mo] / 100)
+        yearly[yr] = round((factor - 1) * 100, 1)
+    return monthly, yearly
 
 
 def _dietz_return(series, transfers, start, end=None):
@@ -391,7 +497,8 @@ def _start_day_closes(symbols, start_iso):
     return out
 
 
-def _render_strategy_attribution(cost_basis, series, transfers, start, spy_pct, eur=None):
+def _render_strategy_attribution(cost_basis, series, transfers, start, spy_pct, eur=None,
+                                 bench_name="SPY"):
     """Under "Portfolio since <start>": where that return came from -- new
     buys, old positions still held, old positions sold since, income and the
     rest -- in points that add up to it, plus what the uninvested cash cost
@@ -431,7 +538,7 @@ def _render_strategy_attribution(cost_basis, series, transfers, start, spy_pct, 
     if out["cash_drag_pts"] is not None:
         cash = (f'<div style="margin-top:6px;color:{muted};font-size:0.8rem">'
                 f'Cash: on average about {out["cash_share"] * 100:.0f}% of the money was not '
-                f'invested; at SPY\'s {spy_pct:+.1f}% that cost about '
+                f'invested; at {bench_name}\'s {spy_pct:+.1f}% that cost about '
                 f'<b style="color:{red}">{out["cash_drag_pts"]:+.1f} pts</b> against the index. '
                 f'Positions at cost, so approximate.</div>')
     st.markdown(
@@ -442,8 +549,17 @@ def _render_strategy_attribution(cost_basis, series, transfers, start, spy_pct, 
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def _cached_spy_closes(years: int = 5) -> dict:
-    return gather_data.fetch_daily_closes("SPY", years)
+def _cached_bench_closes(symbol: str = "SPY", years: int = 5) -> dict:
+    return gather_data.fetch_daily_closes(symbol, years)
+
+
+def _bench_closes(name, eur=None):
+    """Daily closes of a BENCHMARKS entry; eur=(history, rate_now) converts
+    each day at its own rate."""
+    closes = _cached_bench_closes(BENCHMARKS.get(name, "SPY"))
+    if eur:
+        closes = reporting_currency.closes_to_eur(closes, eur[0], eur[1])
+    return closes
 
 
 # Overview tab loaders. Exceptions propagate on purpose: st.cache_data never
@@ -544,19 +660,20 @@ def _index_ytd_return(closes: dict, today) -> float | None:
 
 
 def _ytd_vs_index_pill_html(ytd_ret: float | None, idx_ret: float | None,
-                            theme: dict, label: str = "YTD vs SPY") -> str:
-    """Your YTD return minus SPY's, in points, with SPY's own YTD alongside."""
+                            theme: dict, name: str = "SPY") -> str:
+    """Your YTD return minus the benchmark's, in points, with its own YTD alongside."""
     if ytd_ret is None or idx_ret is None:
         return ""
     gap = ytd_ret - idx_ret
     color = theme["accent"] if gap >= 0 else theme["red"]
     return (f'<span class="stat-pill" title="Your YTD return (money-weighted per month, '
-            f'deposits removed) minus SPY price return since Jan 1" style="cursor:help">'
-            f'{label} <b style="color:{color}">{gap:+.1f} pts</b> '
-            f'<span style="color:{color}">(SPY {idx_ret:+.1f}%)</span></span>')
+            f'deposits removed) minus {name} price return since Jan 1" style="cursor:help">'
+            f'YTD vs {name} <b style="color:{color}">{gap:+.1f} pts</b> '
+            f'<span style="color:{color}">({name} {idx_ret:+.1f}%)</span></span>')
 
 
-def _track_record_pill_html(rows: list, theme: dict, label: str = "vs SPY") -> str:
+def _track_record_pill_html(rows: list, theme: dict, label: str | None = None,
+                            name: str = "SPY") -> str:
     """De ene stat-pil die zegt wat je had kunnen hebben: "vs SPY -$25,661".
 
     De strategie-maat, want de premie en het dividend zijn werkelijk
@@ -568,6 +685,7 @@ def _track_record_pill_html(rows: list, theme: dict, label: str = "vs SPY") -> s
     if not rows:
         return ""
     import html as _html
+    label = label or f"vs {name}"
     total = sum(r["total_alpha_usd"] for r in rows)
     stock = sum(r["alpha_usd"] for r in rows)
     cost = sum(r["cost"] for r in rows) or 1.0
@@ -575,12 +693,12 @@ def _track_record_pill_html(rows: list, theme: dict, label: str = "vs SPY") -> s
     won_back = total - stock
     color = theme["accent"] if total >= 0 else theme["red"]
     tip = (
-        f"Same money, same days, in SPY instead of what you bought: "
+        f"Same money, same days, in {name} instead of what you bought: "
         f"{'you have' if total >= 0 else 'you could have had'} {_money_sym()}{abs(total):,.0f} more. "
-        f"Stock picks alone {'beat' if stock >= 0 else 'trailed'} SPY by {_money_sym()}{abs(stock):,.0f}; "
+        f"Stock picks alone {'beat' if stock >= 0 else 'trailed'} {name} by {_money_sym()}{abs(stock):,.0f}; "
         f"option premium and dividends {'won back' if won_back >= 0 else 'cost'} "
         f"{_money_sym()}{abs(won_back):,.0f}. Every position ever held, each lot over its own days. "
-        f"SPY price return, last five years"
+        f"{name} price return, last five years"
         f"{' (in euros)' if _money_sym() == '€' else ''}."
     )
     sign = "+" if total >= 0 else "-"
@@ -8942,9 +9060,11 @@ elif page == "Portfolio":
     # "does this match what my broker shows me", which is the only way to check
     # the combined figure is right. Both are worth keeping, so pick one rather
     # than replacing the old view with the sum.
-    _c_view, _c_ccy = st.columns([6, 1])
+    _c_view, _c_bench, _c_ccy = st.columns([5, 2, 1])
     with _c_view:
         portfolio_view = _broker_view_control("Portfolio")
+    with _c_bench:
+        _benchmark_control("Portfolio")
     with _c_ccy:
         _ccy = _currency_control("Portfolio")
 
@@ -9327,6 +9447,22 @@ elif page == "Portfolio":
         day_dollar_sign = "+" if day_chg_dollar >= 0 else ""
         nlv_cls = "hero-green" if net_liq >= 0 else "hero-red"
 
+        # YTD against the chosen benchmark, the same figure as on Results:
+        # monthly-chained Dietz on this view's net liq curve against the
+        # index's price return since Jan 1 (owner, 2026-12-08).
+        _ytd_bench_pill = ""
+        try:
+            _pf_eur = (_eur_fx_history() or {}, _eur_rate) if _eur else None
+            _pf_series, _pf_transfers = _return_history(_view, _pf_eur)
+            if _pf_series:
+                _pf_bench = _benchmark()
+                _ytd_bench_pill = _ytd_vs_index_pill_html(
+                    _chained_returns(_pf_series, _pf_transfers)[1].get(date.today().year),
+                    _index_ytd_return(_bench_closes(_pf_bench, _pf_eur), date.today()),
+                    T, name=_pf_bench)
+        except Exception as e:
+            logger.warning("Portfolio YTD vs benchmark unavailable: %s", e)
+
         # With two brokers the headline is a sum, and a sum with no breakdown
         # can't be checked against either account.
         _broker_pills = ""
@@ -9345,6 +9481,7 @@ elif page == "Portfolio":
             f'<div class="stat-row">'
             f'<span class="stat-pill">Cash <b>{_money(cash)}</b></span>'
             f'{_broker_pills}'
+            f'{_ytd_bench_pill}'
             f'</div>'
             f'</div>',
             unsafe_allow_html=True,
@@ -10613,9 +10750,11 @@ elif page == "Results":
     # cards are built per position, so they narrow cleanly. Net liq history and
     # deposits do not: Trading 212 exposes neither, so those two blocks stay
     # single-broker and say which one they are showing.
-    _c_view, _c_ccy = st.columns([6, 1])
+    _c_view, _c_bench, _c_ccy = st.columns([5, 2, 1])
     with _c_view:
         _res_view = _broker_view_control("Results")
+    with _c_bench:
+        _bench = _benchmark_control("Results")
     with _c_ccy:
         _res_ccy = _currency_control("Results")
     if _res_view != "Overview":
@@ -10666,42 +10805,12 @@ elif page == "Results":
     # Keyed by view: Overview adds every broker's curve, a broker tab shows
     # only its own. Without the key, switching tabs served the previous
     # account's history under the new tab's heading.
-    _nl_key = f"net_liq_all::{_res_view}"
-    _tr_key = f"yearly_transfers::{_res_view}::{_res_ccy}"
     cagr_pill = ""
-    if _nl_key not in st.session_state:
-        try:
-            with st.spinner("Loading full net liq history..."):
-                with load_profiler.timed("net liq history (all)"):
-                    st.session_state[_nl_key] = (
-                        fetch_all_net_liq_history("all") if _res_view == "Overview"
-                        else fetch_net_liq_history("all"))
-        except Exception as e:
-            if not _is_auth_error(e):
-                logger.warning("Net liq history fetch failed: %s", e)
-                log_error_with_trace("PORTFOLIO_ERROR", e, page="Portfolio", metadata={"component": "net_liq_history"})
-            st.session_state[_nl_key] = None
-    if _tr_key not in st.session_state:
-        try:
-            with st.spinner("Loading cash transfer history..."):
-                with load_profiler.timed("yearly transfers"):
-                    _tr_eur = (_res_rate, _res_hist) if _res_eur else None
-                    st.session_state[_tr_key] = (
-                        fetch_all_yearly_transfers(_tr_eur) if _res_view == "Overview"
-                        else fetch_yearly_transfers(_tr_eur))
-        except Exception as e:
-            if not _is_auth_error(e):
-                logger.warning("Yearly transfers fetch failed: %s", e)
-                log_error_with_trace("PORTFOLIO_ERROR", e, page="Portfolio", metadata={"component": "yearly_transfers"})
-            st.session_state[_tr_key] = {}
-
-    # Names the rest of the page already reads. The curve is fetched in USD
-    # and divided per day by that day's rate: exact, since Trading 212's part
-    # was converted to USD with the same ECB series.
-    st.session_state["net_liq_all"] = (
-        reporting_currency.series_to_eur(st.session_state.get(_nl_key), _res_hist, _res_rate)
-        if _res_eur and st.session_state.get(_nl_key) else st.session_state.get(_nl_key))
-    st.session_state["yearly_transfers"] = st.session_state.get(_tr_key) or {}
+    _rh_series, _rh_transfers = _return_history(
+        _res_view, (_res_hist, _res_rate) if _res_eur else None)
+    # Names the rest of the page already reads.
+    st.session_state["net_liq_all"] = _rh_series
+    st.session_state["yearly_transfers"] = _rh_transfers
 
     nl_all_early = st.session_state.get("net_liq_all")
     transfers_early = st.session_state.get("yearly_transfers", {})
@@ -10738,16 +10847,14 @@ elif page == "Results":
     _spy_ytd = None
     _strat = _strategy_start()
     try:
-        _spy_closes_now = _cached_spy_closes()
-        if _res_eur:
-            _spy_closes_now = reporting_currency.closes_to_eur(_spy_closes_now, _res_hist, _res_rate)
+        _spy_closes_now = _bench_closes(_bench, (_res_hist, _res_rate) if _res_eur else None)
         _spy_ytd = _index_ytd_return(_spy_closes_now, date.today())
         vs_spy_pill = _track_record_pill_html(
-            _track_record_rows(cost_basis, _spy_closes_now, date.today()), T)
+            _track_record_rows(cost_basis, _spy_closes_now, date.today()), T, name=_bench)
         if _strat:
             vs_spy_pill += _track_record_pill_html(
                 _track_record_rows(cost_basis, _spy_closes_now, date.today(), since=_strat),
-                T, label=f"New buys vs SPY (since {_strat:%b %d})")
+                T, label=f"New buys vs {_bench} (since {_strat:%b %d})", name=_bench)
     except Exception as e:
         logger.warning("Track record pill unavailable: %s", e)
         vs_spy_pill = ""
@@ -10763,35 +10870,8 @@ elif page == "Results":
         true_pl_class = "hero-green" if true_pl >= 0 else "hero-red"
 
         # Compute monthly & yearly returns once (reused by Returns section below)
-        from datetime import datetime as _dt_cls
-        _cur_year = _dt_cls.now().year
-        _df_mr = pd.DataFrame(nl_all_early)
-        _df_mr["time"] = _to_time_col(_df_mr["time"])
-        _df_mr = _df_mr.sort_values("time")
-        _df_mr["year"] = _df_mr["time"].dt.year
-        _df_mr["month"] = _df_mr["time"].dt.month
-        _month_close = _df_mr.groupby(["year", "month"])["close"].last()
-        _month_periods = list(_month_close.index)
-        _monthly_rets = {}
-        for _i in range(1, len(_month_periods)):
-            _prev_yr, _prev_mo = _month_periods[_i - 1]
-            _yr, _mo = _month_periods[_i]
-            _sv = _month_close[(_prev_yr, _prev_mo)]
-            _ev = _month_close[(_yr, _mo)]
-            _yt = transfers_early.get(_yr, {})
-            _md = _yt.get("months", {}).get(_mo, 0) if isinstance(_yt, dict) else 0
-            _dn = _sv + 0.5 * _md
-            if _dn > 0:
-                _ret = (_ev - _sv - _md) / _dn * 100
-            else:
-                _ret = 0.0
-            _monthly_rets.setdefault(_yr, {})[_mo] = _ret
-        _yearly_rets = {}
-        for _yr, _months in _monthly_rets.items():
-            _factor = 1.0
-            for _mo in sorted(_months):
-                _factor *= (1 + _months[_mo] / 100)
-            _yearly_rets[_yr] = round((_factor - 1) * 100, 1)
+        _cur_year = date.today().year
+        _monthly_rets, _yearly_rets = _chained_returns(nl_all_early, transfers_early)
         # Store for reuse in Returns section
         st.session_state["_cached_monthly_returns"] = _monthly_rets
         st.session_state["_cached_yearly_returns"] = _yearly_rets
@@ -10800,7 +10880,7 @@ elif page == "Results":
         if ytd_ret is not None and abs(ytd_ret) > 0.01:
             ytd_sign = "+" if ytd_ret >= 0 else ""
             ytd_pill = f'<span class="stat-pill">YTD <b>{ytd_sign}{ytd_ret:.1f}%</b></span>'
-            ytd_vs_spy_pill = _ytd_vs_index_pill_html(ytd_ret, _spy_ytd, T)
+            ytd_vs_spy_pill = _ytd_vs_index_pill_html(ytd_ret, _spy_ytd, T, name=_bench)
 
     hero_pl = true_pl if nl_all_early else total_pl_real
     hero_pl_class = true_pl_class if nl_all_early else pl_color_class
@@ -10853,7 +10933,7 @@ elif page == "Results":
       # kept showing whichever broker was loaded first.
       cache_key = f"net_liq_{api_time_back}::{_res_view}::{_res_ccy}"
       if cache_key not in st.session_state:
-          # The full curve is already loaded above, under _nl_key, and "all"
+          # The full curve is already loaded above (_return_history), and "all"
           # contains every shorter period by definition. Cut the window out of
           # it instead of rebuilding from the same fills — that second build
           # was 3.65s of a 10.35s page. Only fall back to fetching when the
@@ -10904,18 +10984,16 @@ elif page == "Results":
               if pct_change is None:
                   pct_change = ((last_close - first_close) / first_close * 100) if first_close else 0
               try:
-                  _spy = _cached_spy_closes()
-                  if _res_eur:
-                      _spy = reporting_currency.closes_to_eur(_spy, _res_hist, _res_rate)
+                  _spy = _bench_closes(_bench, (_res_hist, _res_rate) if _res_eur else None)
                   _spy_start = next((_spy[d] for d in sorted(_spy) if d >= _strat), None)
                   if _spy and _spy_start:
                       _spy_pct = (_spy[max(_spy)] / _spy_start - 1) * 100
                       _days = (date.today() - _strat).days
-                      _bench_txt = (f' · SPY {"+" if _spy_pct >= 0 else ""}{_spy_pct:.1f}% '
+                      _bench_txt = (f' · {_bench} {"+" if _spy_pct >= 0 else ""}{_spy_pct:.1f}% '
                                     f'over the same {_days} days'
                                     + (" · too early to judge" if _days < 180 else ""))
               except Exception as e:
-                  logger.debug("SPY window unavailable: %s", e)
+                  logger.debug("%s window unavailable: %s", _bench, e)
           else:
               pct_change = ((last_close - first_close) / first_close * 100) if first_close else 0
           pct_color = T['accent'] if pct_change >= 0 else T['red']
@@ -10931,7 +11009,8 @@ elif page == "Results":
               try:
                   _render_strategy_attribution(cost_basis, net_liq_data, transfers_early, _strat,
                                                _spy_pct if _bench_txt else None,
-                                               (_res_hist, _res_rate) if _res_eur else None)
+                                               (_res_hist, _res_rate) if _res_eur else None,
+                                               bench_name=_bench)
               except Exception as e:
                   logger.warning("Strategy attribution failed: %s", e)
           fig_liq = go.Figure()
