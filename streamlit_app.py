@@ -4327,6 +4327,18 @@ def _dcf_editor(ticker):
             logger.warning("Growth section for %s failed: %s", ticker, e)
             st.caption("Growth analysis unavailable right now.")
 
+        # Market & runway (2026-12-08): the sourced TAM from Growth Cards,
+        # revenue now and in the DCF's last year as a share of it, and the
+        # Long-Term Potential runway rating.
+        try:
+            st.markdown(growth_page.market_runway_section_html(
+                _gcontent, fund, cfg, _gnotes.get("Long-Term Potential"), T,
+                usd=ticker_currency.reporting_currency(ticker, cfg) == "USD"),
+                unsafe_allow_html=True)
+        except Exception as e:
+            logger.warning("Market & runway for %s failed: %s", ticker, e)
+            st.caption("Market & runway unavailable right now.")
+
         # Capital engine: ROCE / ROIIC / reinvestment rate on the
         # override-applied fund, next to the growth analysis it explains.
         try:

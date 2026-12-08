@@ -12,6 +12,8 @@ every <style> block is emitted on one line.
 
 from __future__ import annotations
 
+import re
+
 import plotly.graph_objects as go
 
 import overview_metrics as om
@@ -127,6 +129,149 @@ def growth_section_html(content: str | None, theme) -> str:
                                                        parsed.get("guidance")))
                  + '</div>')
     return qc.section_html("Growth", f'{qc.css(GROWTH_STYLE)}{inner}')
+
+
+# ── Market & runway ────────────────────────────────────────────────────────
+
+MARKET_NOTICE = ('No TAM yet. It comes with the "Growth Cards" section '
+                 '(regenerate it to add the market block).')
+
+_RUNWAY_LINE = re.compile(r"\*\*Runway:\s*(Long|Moderate|Short)\b[^*]*?(\d)\s*/\s*5\s*\*\*", re.I)
+_ASSUMPTION_LINE = re.compile(r"\*\*Biggest assumption:\*\*\s*(.+)")
+
+
+def runway_rating(ltp_text):
+    """(label, score 0-5, biggest assumption or None) from the Long-Term
+    Potential pre-scan, or None when it is not in the "Runway: X · n/5"
+    format (older notes are free text)."""
+    if not isinstance(ltp_text, str):
+        return None
+    m = _RUNWAY_LINE.search(ltp_text)
+    if not m:
+        return None
+    a = _ASSUMPTION_LINE.search(ltp_text)
+    return (m.group(1).capitalize(), int(m.group(2)),
+            a.group(1).strip() if a else None)
+
+
+def _tam_at(market, year):
+    """The TAM ($M) in `year`: the sourced figure grown at its own CAGR.
+    None when the years differ and the source gave no growth rate."""
+    tam = market["tam_usd_b"] * 1000.0
+    if year == market["year"]:
+        return tam
+    if market["cagr_pct"] is None:
+        return None
+    return tam * (1 + market["cagr_pct"] / 100.0) ** (year - market["year"])
+
+
+def dcf_final_revenue(cfg):
+    """(year, revenue $M) of the DCF's last projected year, or None."""
+    cfg = cfg or {}
+    try:
+        rev = float(cfg["base_revenue"])
+        growth = [float(g) for g in cfg["revenue_growth"]]
+        base_year = int(cfg["base_year"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not growth or rev <= 0:
+        return None
+    for g in growth:
+        rev *= 1 + g
+    return base_year + len(growth), rev
+
+
+def market_runway(market, fund, cfg):
+    """The numbers behind the runway check, all revenue in $M:
+    {"rev_year", "revenue", "share_now", "dcf_year", "dcf_revenue",
+    "tam_dcf", "share_dcf"}; a share is None when its TAM cannot be dated."""
+    years, revs, _ = revenue_earnings_series(fund, 1)
+    out = {"rev_year": None, "revenue": None, "share_now": None,
+           "dcf_year": None, "dcf_revenue": None, "tam_dcf": None, "share_dcf": None}
+    if years and revs[-1] and revs[-1] > 0:
+        out["rev_year"], out["revenue"] = years[-1], revs[-1]
+        tam = _tam_at(market, years[-1])
+        out["share_now"] = None if not tam else revs[-1] / tam * 100
+    final = dcf_final_revenue(cfg)
+    if final:
+        out["dcf_year"], out["dcf_revenue"] = final
+        out["tam_dcf"] = _tam_at(market, final[0])
+        out["share_dcf"] = (None if not out["tam_dcf"]
+                            else final[1] / out["tam_dcf"] * 100)
+    return out
+
+
+def _money_m(x):
+    """$M as $1.2T / $41B / $850M."""
+    if x is None:
+        return om.DASH
+    if x >= 1_000_000:
+        return f"${x / 1_000_000:.1f}T"
+    if x >= 1_000:
+        return f"${x / 1_000:,.0f}B" if x >= 10_000 else f"${x / 1_000:.1f}B"
+    return f"${x:,.0f}M"
+
+
+def _share(x):
+    if x is None:
+        return om.DASH
+    return f"{x:.1f}%" if x < 10 else f"{x:.0f}%"
+
+
+def market_runway_section_html(content, fund, cfg, ltp_text, theme, usd=True) -> str:
+    """The "Market & runway" section: the sourced TAM on the left; on the
+    right revenue now and in the DCF's last year as a share of that market,
+    and the Long-Term Potential runway rating. `usd` False (non-USD
+    reporting) leaves the shares out: the TAM is in dollars."""
+    parsed = _parse(content)
+    market = parsed.get("market") if parsed else None
+    rating = runway_rating(ltp_text)
+    muted = f'color:{theme["text_muted"]};margin-bottom:12px'
+
+    def _rows(pairs):
+        return "".join(f'<div class="gr-row"><span>{qc.esc(label)}</span>'
+                       f'<b>{qc.esc(value)}</b></div>' for label, value in pairs)
+
+    if market:
+        growth = (om.DASH if market["cagr_pct"] is None
+                  else f'{market["cagr_pct"]:+.1f}% / yr')
+        left = (f'<div class="ms-card"><div class="mc-q" style="{muted}">MARKET (TAM)</div>'
+                + _rows([("Market", market["definition"]),
+                         (f'Size {market["year"]}', _money_m(market["tam_usd_b"] * 1000)),
+                         ("Market growth", growth)])
+                + f'<div class="gr-src">{qc.esc(market["source"])}</div></div>')
+    else:
+        left = (f'<div class="ms-card"><div class="mc-q" style="{muted}">MARKET (TAM)</div>'
+                f'<p class="gr-empty">{qc.esc(MARKET_NOTICE)}</p></div>')
+
+    pairs, notes = [], []
+    if market and usd:
+        r = market_runway(market, fund, cfg)
+        if r["revenue"] is not None:
+            pairs.append((f'Revenue FY{r["rev_year"]}',
+                          f'{_money_m(r["revenue"])} · {_share(r["share_now"])} of TAM'))
+        if r["dcf_revenue"] is not None:
+            pairs.append((f'DCF revenue FY{r["dcf_year"]}',
+                          f'{_money_m(r["dcf_revenue"])} · {_share(r["share_dcf"])} of TAM'))
+            if r["tam_dcf"] is not None:
+                notes.append(f'TAM in FY{r["dcf_year"]}: {_money_m(r["tam_dcf"])} '
+                             f'(today\'s size grown at the market\'s own rate).')
+            else:
+                notes.append("No market growth rate in the source, so the TAM in the "
+                             "DCF's last year is unknown.")
+    elif market:
+        notes.append("Reports in another currency than the TAM's dollars: "
+                     "no market share shown.")
+    if rating:
+        pairs.append(("Runway", f"{rating[0]} · {rating[1]}/5"))
+    body = _rows(pairs) if pairs else f'<p class="gr-empty">{qc.esc(om.DASH)}</p>'
+    if rating and rating[2]:
+        notes.append(f"Biggest assumption: {rating[2]}")
+    src = "".join(f'<div class="gr-src">{qc.bold(n)}</div>' for n in notes)
+    right = (f'<div class="ms-card"><div class="mc-q" style="{muted}">RUNWAY</div>'
+             f'{body}{src}</div>')
+    inner = f'<div class="gr-wrap">{qc.summary_row_html(left, right)}</div>'
+    return qc.section_html("Market & runway", f'{qc.css(GROWTH_STYLE)}{inner}')
 
 
 # ── Capital engine ─────────────────────────────────────────────────────────

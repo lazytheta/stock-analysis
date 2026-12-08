@@ -86,6 +86,24 @@ date}. Only current guidance (not for a period already reported), only
 figures the company gave; omit the "guidance" key entirely when it gives
 none.
 
+market: the total addressable market (TAM) the company sells into TODAY,
+for the runway check (revenue as a share of the market, now and in the DCF's
+last year): {"tam_usd_b": the market size in billions of US dollars,
+"year": the year that size is for, "cagr_pct": the market's expected yearly
+growth in percent from the same source (null when the source gives none),
+"definition": what market, in plain words (at most 80 characters),
+"source": the document or research firm and its date (at most 120)}.
+- Prefer the company's own figure (investor day, 10-K, earnings call) and
+  name it as such; an independent research figure is fine when the company
+  gives none. Never estimate the TAM yourself.
+- The market for what the company sells now, not every adjacent market
+  management lists as "opportunity". When the company quotes one big
+  multi-market TAM, use the part it actually competes in and say so in
+  "definition".
+- A conglomerate with no single market: use the segment that drives the
+  growth, and say which in "definition".
+Omit the "market" key entirely when no sourced TAM exists.
+
 For each of the two questions, in exactly this order, pick an answer
 (0 = worst, 2 = best):
 - industry: Is the industry growing? pick 0 = No, 1 = Slowly, 2 = Yes
@@ -109,6 +127,9 @@ Output ONLY a fenced JSON block, nothing before or after:
                          "eps_growth_pct": 14.0}},
  "guidance": {"items": [{"metric": "Revenue", "period": "Q3 2026", "value": "$47.5B-$50.5B"}],
               "source": "Q2 2026 earnings release, 2026-07-29"},
+ "market": {"tam_usd_b": 180, "year": 2026, "cagr_pct": 9.0,
+            "definition": "Cloud security software",
+            "source": "Investor day, 2025-09-16"},
  "cards": [
   {"source": "industry", "pick": 2, "summary": "...",
    "points": [{"label": "...", "text": "..."}, {"label": "...", "text": "..."},
@@ -259,10 +280,36 @@ def _validate_guidance(guidance):
     return {"items": out, "source": source}
 
 
+def _validate_market(market):
+    """The TAM for the runway check (optional, added 2026-12-08):
+    {"tam_usd_b", "year", "cagr_pct" (or None), "definition", "source"}."""
+    if not isinstance(market, dict):
+        raise ValueError("market: must be an object")
+    tam = market.get("tam_usd_b")
+    if not _is_number(tam) or not 0 < tam <= 100_000:
+        raise ValueError("market: tam_usd_b must be a number above 0 (billions of USD)")
+    year = market.get("year")
+    if not _is_int(year) or not 2010 <= year <= 2040:
+        raise ValueError("market: year must be an integer 2010-2040")
+    cagr = market.get("cagr_pct")
+    if cagr is not None and (not _is_number(cagr) or not -50 <= cagr <= 100):
+        raise ValueError("market: cagr_pct must be a number between -50 and 100, or null")
+
+    def _s(name, limit):
+        value = str(market.get(name) or "").strip()
+        if not value or len(value) > limit:
+            raise ValueError(f"market: {name} must be 1-{limit} characters")
+        return value
+
+    return {"tam_usd_b": float(tam), "year": year,
+            "cagr_pct": None if cagr is None else float(cagr),
+            "definition": _s("definition", 80), "source": _s("source", 120)}
+
+
 def parse_growth_cards(content):
-    """The validated {"analysis", "consensus", "guidance", "cards"}, or
-    ValueError saying what is wrong. "consensus" and "guidance" are None when
-    absent; consensus["year2"] is None when absent."""
+    """The validated {"analysis", "consensus", "guidance", "market", "cards"},
+    or ValueError saying what is wrong. "consensus", "guidance" and "market"
+    are None when absent; consensus["year2"] is None when absent."""
     result = qc.parse(GROWTH, content)
     data = _load_json(content)
     if not isinstance(data, dict):
@@ -274,6 +321,8 @@ def parse_growth_cards(content):
     result["consensus"] = _validate_consensus(consensus) if consensus is not None else None
     guidance = data.get("guidance")
     result["guidance"] = _validate_guidance(guidance) if guidance is not None else None
+    market = data.get("market")
+    result["market"] = _validate_market(market) if market is not None else None
     return result
 
 
