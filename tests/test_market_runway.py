@@ -114,3 +114,33 @@ def test_section_handles_missing_content():
 def test_growth_tab_renders_the_section():
     src = open("streamlit_app.py").read()
     assert "growth_page.market_runway_section_html(" in src
+
+
+def test_company_claim_is_optional_and_compared():
+    m = growth_cards._validate_market(
+        {**MARKET, "company_tam_usd_b": 250, "company_source": "Investor day, 2025"})
+    assert m["company_tam_usd_b"] == 250.0 and m["company_source"] == "Investor day, 2025"
+    assert growth_cards._validate_market(MARKET)["company_tam_usd_b"] is None
+    html = growth_page.market_runway_section_html(
+        _content({**MARKET, "company_tam_usd_b": 250, "company_source": "Investor day, 2025"}),
+        FUND, CFG, None, THEME)
+    assert "Company claims" in html and "2.5× independent" in html
+    # The share uses the independent figure, never the company's claim.
+    assert "5.0% of TAM" in html
+
+
+def test_company_claim_needs_its_source():
+    with pytest.raises(ValueError, match="company_source"):
+        growth_cards._validate_market({**MARKET, "company_tam_usd_b": 250})
+
+
+@pytest.mark.parametrize("mill", ["Grand View Research, 2025", "MarketsandMarkets 2024",
+                                  "Precedence Research", "Mordor Intelligence 2026"])
+def test_report_mills_are_refused(mill):
+    with pytest.raises(ValueError, match="report mill"):
+        growth_cards._validate_market({**MARKET, "source": mill})
+
+
+def test_prompt_demands_independent_source():
+    assert "INDEPENDENT" in growth_cards.PROMPT and "Grand View" in growth_cards.PROMPT
+    assert "company_tam_usd_b" in growth_cards.PROMPT

@@ -238,8 +238,15 @@ def market_runway_section_html(content, fund, cfg, ltp_text, theme, usd=True) ->
         left = (f'<div class="ms-card"><div class="mc-q" style="{muted}">MARKET (TAM)</div>'
                 + _rows([("Market", market["definition"]),
                          (f'Size {market["year"]}', _money_m(market["tam_usd_b"] * 1000)),
-                         ("Market growth", growth)])
-                + f'<div class="gr-src">{qc.esc(market["source"])}</div></div>')
+                         ("Market growth", growth)]
+                         + ([("Company claims",
+                              f'{_money_m(market["company_tam_usd_b"] * 1000)} · '
+                              f'{market["company_tam_usd_b"] / market["tam_usd_b"]:.1f}× independent')]
+                            if market.get("company_tam_usd_b") else []))
+                + f'<div class="gr-src">{qc.esc(market["source"])}'
+                + (f' · company: {qc.esc(market["company_source"])}'
+                   if market.get("company_source") else "")
+                + '</div></div>')
     else:
         left = (f'<div class="ms-card"><div class="mc-q" style="{muted}">MARKET (TAM)</div>'
                 f'<p class="gr-empty">{qc.esc(MARKET_NOTICE)}</p></div>')

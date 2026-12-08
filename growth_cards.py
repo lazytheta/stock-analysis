@@ -88,21 +88,31 @@ none.
 
 market: the total addressable market (TAM) the company sells into TODAY,
 for the runway check (revenue as a share of the market, now and in the DCF's
-last year): {"tam_usd_b": the market size in billions of US dollars,
+last year). Companies inflate their own TAM, so the figure used is an
+INDEPENDENT one:
+{"tam_usd_b": the independent market size in billions of US dollars,
 "year": the year that size is for, "cagr_pct": the market's expected yearly
-growth in percent from the same source (null when the source gives none),
+growth in percent from the same independent source (null when it gives none),
 "definition": what market, in plain words (at most 80 characters),
-"source": the document or research firm and its date (at most 120)}.
-- Prefer the company's own figure (investor day, 10-K, earnings call) and
-  name it as such; an independent research figure is fine when the company
-  gives none. Never estimate the TAM yourself.
+"source": the independent source and its date (at most 120),
+"company_tam_usd_b": the TAM the company itself claims, in billions of US
+dollars (null when it gives none), "company_source": where it claimed it and
+when, e.g. "Investor day, 2025-09-16" (null when company_tam_usd_b is null)}.
+- Acceptable independent sources: Gartner, IDC, Forrester, McKinsey, BCG,
+  government or industry-body statistics, or a sum of the revenue of the
+  companies that make up the market (say so in "source").
+- NEVER use press-release report mills: MarketsandMarkets, Grand View
+  Research, Precedence Research, Fortune Business Insights, Allied Market
+  Research, Mordor Intelligence, Research and Markets, Market Research
+  Future, Polaris, Verified Market Research, Straits Research, Spherical
+  Insights and the like.
+- Never take the company's own figure as the independent one, and never
+  estimate a TAM yourself.
 - The market for what the company sells now, not every adjacent market
-  management lists as "opportunity". When the company quotes one big
-  multi-market TAM, use the part it actually competes in and say so in
-  "definition".
-- A conglomerate with no single market: use the segment that drives the
-  growth, and say which in "definition".
-Omit the "market" key entirely when no sourced TAM exists.
+  management lists as "opportunity". A conglomerate with no single market:
+  use the segment that drives the growth, and say which in "definition".
+Omit the "market" key entirely when no acceptable independent TAM exists --
+even when the company gives its own.
 
 For each of the two questions, in exactly this order, pick an answer
 (0 = worst, 2 = best):
@@ -127,9 +137,10 @@ Output ONLY a fenced JSON block, nothing before or after:
                          "eps_growth_pct": 14.0}},
  "guidance": {"items": [{"metric": "Revenue", "period": "Q3 2026", "value": "$47.5B-$50.5B"}],
               "source": "Q2 2026 earnings release, 2026-07-29"},
- "market": {"tam_usd_b": 180, "year": 2026, "cagr_pct": 9.0,
+ "market": {"tam_usd_b": 120, "year": 2026, "cagr_pct": 9.0,
             "definition": "Cloud security software",
-            "source": "Investor day, 2025-09-16"},
+            "source": "Gartner security forecast, 2026-03",
+            "company_tam_usd_b": 250, "company_source": "Investor day, 2025-09-16"},
  "cards": [
   {"source": "industry", "pick": 2, "summary": "...",
    "points": [{"label": "...", "text": "..."}, {"label": "...", "text": "..."},
@@ -280,9 +291,19 @@ def _validate_guidance(guidance):
     return {"items": out, "source": source}
 
 
+# Press-release report mills: a TAM for any market, always with a big CAGR.
+_REPORT_MILLS = re.compile(
+    r"marketsandmarkets|markets\s*and\s*markets|grand\s*view|precedence\s*research|"
+    r"fortune\s*business|allied\s*market|mordor|research\s*and\s*markets|"
+    r"market\s*research\s*future|polaris\s*market|verified\s*market|straits\s*research|"
+    r"spherical\s*insights", re.I)
+
+
 def _validate_market(market):
-    """The TAM for the runway check (optional, added 2026-12-08):
-    {"tam_usd_b", "year", "cagr_pct" (or None), "definition", "source"}."""
+    """The TAM for the runway check (optional, added 2026-12-08): the
+    independent {"tam_usd_b", "year", "cagr_pct" (or None), "definition",
+    "source"}, plus the company's own claim "company_tam_usd_b" and
+    "company_source" (both None when absent) for comparison only."""
     if not isinstance(market, dict):
         raise ValueError("market: must be an object")
     tam = market.get("tam_usd_b")
@@ -301,9 +322,21 @@ def _validate_market(market):
             raise ValueError(f"market: {name} must be 1-{limit} characters")
         return value
 
+    source = _s("source", 120)
+    if _REPORT_MILLS.search(source):
+        raise ValueError("market: source is a press-release report mill; use an "
+                         "independent source (Gartner, IDC, industry statistics, ...)")
+    company = market.get("company_tam_usd_b")
+    company_source = None
+    if company is not None:
+        if not _is_number(company) or not 0 < company <= 100_000:
+            raise ValueError("market: company_tam_usd_b must be a number above 0, or null")
+        company = float(company)
+        company_source = _s("company_source", 120)
     return {"tam_usd_b": float(tam), "year": year,
             "cagr_pct": None if cagr is None else float(cagr),
-            "definition": _s("definition", 80), "source": _s("source", 120)}
+            "definition": _s("definition", 80), "source": source,
+            "company_tam_usd_b": company, "company_source": company_source}
 
 
 def parse_growth_cards(content):
