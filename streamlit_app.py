@@ -30,6 +30,7 @@ import business_cards
 import company_profile
 import company_explainer
 import growth_cards
+import multiple_history
 import growth_page
 import management_cards
 import management_page
@@ -4156,8 +4157,8 @@ def _dcf_editor(ticker):
 
     with _tab_valuation:
         load_profiler.lap("tab Valuation")
-        _tab_rdcf, _tab_peers, _tab_history = st.tabs(
-            ["Reverse DCF", "Peer Comparison", "History"])
+        _tab_rdcf, _tab_peers, _tab_ownmult, _tab_history = st.tabs(
+            ["Reverse DCF", "Peer Comparison", "Own multiples", "History"])
 
     # Business (the former Overview and Business tabs, merged 2026-10-06):
     # Company (profile + at a glance), What the company does, Revenue
@@ -5404,6 +5405,57 @@ def _dcf_editor(ticker):
                 '</div>',
                 unsafe_allow_html=True,
             )
+
+    # Own multiples (2026-12-08): the company against its own history --
+    # month-end P/E, EV/EBIT, P/FCF and EV/Sales over ten years from the
+    # stored closes and EDGAR annuals (multiple_history).
+    with _tab_ownmult:
+        load_profiler.lap("tab Own multiples")
+        with st.container(key="tabcard_ownmult"):
+            st.markdown("#### Own multiples")
+            try:
+                if (fund.get("currency") or "USD") != "USD" or \
+                        ticker_currency.listing_currency(ticker, cfg) != "USD" or not fund.get("years"):
+                    st.info(multiple_history.NOTICE_NON_USD)
+                else:
+                    _om_since = date(date.today().year - 11, 1, 1).isoformat()
+                    _om_closes = _overview_prices(ticker, _om_since).get(ticker) or []
+                    try:
+                        _om_endm = multiple_history.fy_end_month(_quarterly_results(ticker))
+                    except Exception as e:
+                        logger.debug("fiscal year end for %s unavailable: %s", ticker, e)
+                        _om_endm = 12
+                    _om = multiple_history.series(
+                        _om_closes, fund, _om_endm,
+                        live_price=live_price if live_price and live_price > 0 else None)
+                    _om_keys = list(multiple_history.METRICS)
+                    _om_key = st.segmented_control(
+                        "Multiple", _om_keys, default="pe",
+                        format_func=lambda k: multiple_history.METRICS[k][0],
+                        key=f"ownmult_{ticker}", label_visibility="collapsed") or "pe"
+                    _om_txt = multiple_history.verdict(_om["points"], _om["current"], _om_key)
+                    if _om_txt:
+                        st.markdown(f"**{_om_txt}**")
+                    else:
+                        st.caption(multiple_history.NOTICE_SHORT.format(
+                            label=multiple_history.METRICS[_om_key][0]))
+                    st.plotly_chart(
+                        multiple_history.figure(_om["points"], _om["current"], _om_key, T),
+                        width="stretch", config={"displayModeBar": False})
+                    st.dataframe(
+                        pd.DataFrame(multiple_history.table_rows(_om["points"], _om["current"]),
+                                     columns=["Multiple", "Now", "Median 5y", "Median 10y",
+                                              "Middle half 10y", "Percentile 10y"]),
+                        hide_index=True, width="stretch")
+                    st.caption(
+                        "Month-end price against the latest fiscal year that was already "
+                        "reported then (fiscal-year end + 75 days); 'Now' uses today's price "
+                        "and the latest fiscal year. Company totals, so splits do not distort "
+                        "the line. Negative or near-zero earnings leave gaps. Annual figures "
+                        "lag a fast grower, so its past multiples read high.")
+            except Exception as e:
+                logger.warning("Own multiples for %s failed: %s", ticker, e)
+                st.caption("Own multiples unavailable right now.")
 
     with _tab_peers:
         load_profiler.lap("tab Peers")
