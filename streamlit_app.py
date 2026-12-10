@@ -5473,6 +5473,40 @@ def _dcf_editor(ticker):
                 logger.warning("Own multiples for %s failed: %s", ticker, e)
                 st.caption("Own multiples unavailable right now.")
 
+            # ── Fair value at its own historical multiples (moved here from
+            # Peer Comparison: it answers the same question as the chart) ──
+            st.markdown("---")
+            import valuation_lenses as _vl_om
+            _price_om = float(cfg.get("stock_price", 0) or 0)
+
+            def _delta_om(fv):
+                if not _price_om or not fv:
+                    return None
+                return f"{(fv - _price_om) / _price_om * 100:+.1f}% vs price"
+
+            # ── Own historical multiples (relative value; not weighted) ──
+            st.markdown("##### Own historical multiples")
+            st.caption("Relative value from this ticker's own historical trailing "
+                       "P/E and EV multiple — excluded from the blended fair "
+                       "value and the watchlist; reference only.")
+            _hist_pm = _vl_om.compute_historical_lens(cfg)
+            if _hist_pm:
+                _dh_pm = _hist_pm.get("details", {})
+                _hc1, _hc2, _hc3 = st.columns(3)
+                _hc1.metric("Fair value (mid)", f"{_hs}{_hist_pm['fv_mid']:,.0f}",
+                            delta=_delta_om(_hist_pm["fv_mid"]))
+                _tpe_h = _dh_pm.get("historical_trailing_pe_fv")
+                _hc2.metric("Own trailing P/E",
+                            f"{_hs}{_tpe_h:,.0f}" if _tpe_h else "—",
+                            delta=_delta_om(_tpe_h))
+                _hev_h = _dh_pm.get("historical_ev_ebitda_fv")
+                _hc3.metric(f"Own EV multiple ({_dh_pm.get('ev_basis') or '—'})",
+                            f"{_hs}{_hev_h:,.0f}" if _hev_h else "—",
+                            delta=_delta_om(_hev_h))
+            else:
+                st.info("Own-history multiples unavailable — no historical "
+                        "trailing P/E or EV multiple on file for this ticker.")
+
     with _tab_peers:
         load_profiler.lap("tab Peers")
         with st.container(key="tabcard_peers"):
@@ -5516,28 +5550,6 @@ def _dcf_editor(ticker):
                 st.info("Peer-multiples unavailable — no peers with computable "
                         "trailing_pe/ev_ebit (or missing ttm_eps/ttm_ebit).")
 
-            # ── Own historical multiples (relative value; not weighted) ──
-            st.markdown("##### Own historical multiples")
-            st.caption("Relative value from this ticker's own historical trailing "
-                       "P/E and EV multiple — also excluded from the blended fair "
-                       "value and the watchlist; reference only.")
-            _hist_pm = _vl_pm.compute_historical_lens(cfg)
-            if _hist_pm:
-                _dh_pm = _hist_pm.get("details", {})
-                _hc1, _hc2, _hc3 = st.columns(3)
-                _hc1.metric("Fair value (mid)", f"{_hs}{_hist_pm['fv_mid']:,.0f}",
-                            delta=_delta_pm(_hist_pm["fv_mid"]))
-                _tpe_h = _dh_pm.get("historical_trailing_pe_fv")
-                _hc2.metric("Own trailing P/E",
-                            f"{_hs}{_tpe_h:,.0f}" if _tpe_h else "—",
-                            delta=_delta_pm(_tpe_h))
-                _hev_h = _dh_pm.get("historical_ev_ebitda_fv")
-                _hc3.metric(f"Own EV multiple ({_dh_pm.get('ev_basis') or '—'})",
-                            f"{_hs}{_hev_h:,.0f}" if _hev_h else "—",
-                            delta=_delta_pm(_hev_h))
-            else:
-                st.info("Own-history multiples unavailable — no historical "
-                        "trailing P/E or EV multiple on file for this ticker.")
             st.markdown("---")
 
             # Compute metrics for current ticker
