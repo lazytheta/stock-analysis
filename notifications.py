@@ -95,13 +95,16 @@ def list_yes_tickers(client, user_id=None):
     Only these are eligible for price/earnings alerts. Returns
     [{ticker, enabled}] sorted by ticker (enabled defaults to True)."""
     user_id = user_id or _get_user_id(client)
-    rows = (client.table("watchlist_configs").select("ticker, config")
+    # Two JSON fields, not the whole config column: that pulled every
+    # config's ai_notes (megabytes) on each Watchlist rerun to read a
+    # category and a flag (1.0s, 2026-12-10).
+    rows = (client.table("watchlist_configs")
+            .select("ticker, category:config->>category, notify:config->notify")
             .eq("user_id", user_id).execute().data or [])
     out = []
     for r in rows:
-        cfg = r.get("config") or {}
-        if cfg.get("category") == "Yes":
-            out.append({"ticker": r["ticker"], "enabled": cfg.get("notify", True) is not False})
+        if r.get("category") == "Yes":
+            out.append({"ticker": r["ticker"], "enabled": r.get("notify") is not False})
     return sorted(out, key=lambda x: x["ticker"])
 
 

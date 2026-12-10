@@ -12,6 +12,7 @@ import logging
 import os
 import sys
 import contextlib
+import copy
 import time
 from datetime import date, datetime, timedelta
 from collections import defaultdict
@@ -3256,6 +3257,42 @@ def _add_thesis_to_premortem(sb_client, ticker):
     return added
 
 
+# Cached: list_watchlist selects the full `config` column to derive its
+# metadata, so it pulled the same 2.5 MB as the config load — 0.50s on every
+# rerun, i.e. every click and every widget change, before anything was even
+# drawn. Module level, so the watchlist actions can clear exactly these two.
+@st.cache_data(ttl=30, show_spinner=False)
+def _cached_watchlist(user_id):
+    return list_watchlist(_sb_client, user_id=user_id)
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def _load_all_configs(user_id, tickers_tuple):
+    # One query, not one per ticker: this used to fan 64 requests across a
+    # thread pool for 2.5 MB that a single select returns, and repeat that
+    # every 30 seconds when the cache expired. tickers_tuple stays in the
+    # signature so the cache key still invalidates when the list changes.
+    #
+    # Without ai_notes: 79% of the payload, and the rows below read it
+    # zero times. These configs are for rendering only — the editor and
+    # the refresh handler load the complete config for themselves.
+    cfgs = load_all_configs(_sb_client, user_id=user_id, include_ai_notes=False)
+    wanted = set(tickers_tuple)
+    return {t: c for t, c in cfgs.items() if t in wanted} if wanted else cfgs
+
+
+def _clear_watchlist_caches():
+    """Forget the watchlist listing and its configs, nothing else.
+
+    This used to be st.cache_data.clear(), run on every "← Watchlist" click:
+    it also threw away every quote (48s for 132 names on Streamlit Cloud),
+    every EDGAR fundamentals fetch and every price history, so each return
+    from a ticker page paid all of that again. Only the configs change when
+    a ticker is edited, added, removed or refreshed."""
+    _cached_watchlist.clear()
+    _load_all_configs.clear()
+
+
 def _watchlist_overview():
     # Temporary (2026-10-08): the owner reports a very slow Watchlist load;
     # measure each step on Streamlit Cloud before changing anything.
@@ -3334,7 +3371,7 @@ def _watchlist_overview():
                     terminal_growth=TERMINAL_GROWTH_DEFAULT,
                 )
                 save_config(_sb_client, ticker_clean, wl_cfg)
-                st.cache_data.clear()      # the watchlist listing is cached
+                _clear_watchlist_caches()
                 st.success(f"{ticker_clean} added to watchlist")
                 st.rerun()
             except ValueError as e:
@@ -3391,18 +3428,10 @@ def _watchlist_overview():
                 )
             else:
                 st.success(f"Refreshed {_done} ticker{'s' if _done != 1 else ''}.")
-            st.cache_data.clear()
+            _clear_watchlist_caches()
             st.rerun()
 
     # ── Overview table ──
-    # Cached: list_watchlist selects the full `config` column to derive its
-    # metadata, so it pulled the same 2.5 MB as the config load — 0.50s on
-    # every rerun, i.e. every click and every widget change, before anything
-    # was even drawn. Adding or removing a ticker clears the cache.
-    @st.cache_data(ttl=30, show_spinner=False)
-    def _cached_watchlist(user_id):
-        return list_watchlist(_sb_client, user_id=user_id)
-
     with load_profiler.timed("watchlist listing"):
         watchlist = _cached_watchlist(st.session_state["user"]["id"])
     if not watchlist:
@@ -3428,21 +3457,7 @@ def _watchlist_overview():
     # Load all configs once (avoid redundant load_config calls)
     # Clear cache if returning from editor
     if st.session_state.pop("_wl_config_dirty", False):
-        st.cache_data.clear()
-
-    @st.cache_data(ttl=30, show_spinner=False)
-    def _load_all_configs(user_id, tickers_tuple):
-        # One query, not one per ticker: this used to fan 64 requests across a
-        # thread pool for 2.5 MB that a single select returns, and repeat that
-        # every 30 seconds when the cache expired. tickers_tuple stays in the
-        # signature so the cache key still invalidates when the list changes.
-        #
-        # Without ai_notes: 79% of the payload, and the rows below read it
-        # zero times. These configs are for rendering only — the editor and
-        # the refresh handler load the complete config for themselves.
-        cfgs = load_all_configs(_sb_client, user_id=user_id, include_ai_notes=False)
-        wanted = set(tickers_tuple)
-        return {t: c for t, c in cfgs.items() if t in wanted} if wanted else cfgs
+        _clear_watchlist_caches()
 
     with load_profiler.timed("configs"):
         _wl_configs = _load_all_configs(st.session_state["user"]["id"], tuple(item['ticker'] for item in watchlist))
@@ -3845,7 +3860,7 @@ def _watchlist_overview():
                 help="Reject: move to No",
             ):
                 _reject_aspirant(_sb_client, t)
-                st.cache_data.clear()
+                _clear_watchlist_caches()
                 st.rerun()
             # An Aspirant has no delete: removing it would let the weekly
             # routine re-add the same name next run. Reject via the No
@@ -3853,7 +3868,7 @@ def _watchlist_overview():
             if row.get('category') != 'Aspirant' and st.button(
                 "", key=f"wl_rm_row_{t}", icon=":material/close:"):
                 remove_from_watchlist(_sb_client, t)
-                st.cache_data.clear()      # the watchlist listing is cached
+                _clear_watchlist_caches()
                 st.rerun()
 
     # ── Group rows by category and render ──
@@ -4038,6 +4053,7 @@ def _dcf_editor(ticker):
             del st.session_state[_k]
         st.session_state["_dcf_editor_ticker"] = ticker
     cfg = load_config(_sb_client, ticker)
+    _cfg_loaded = copy.deepcopy(cfg)
     if cfg is None:
         st.error(f"No config found for {ticker}")
         if st.button("\u2190 Watchlist", key="editor_back_err"):
@@ -7187,8 +7203,11 @@ def _dcf_editor(ticker):
             del st.query_params["edit"]
             st.rerun()
 
-    # Auto-save config at end of every editor render
-    save_config(_sb_client, ticker, cfg)
+    # Auto-save at the end of the editor render, but only when this run
+    # changed something: a full config write on every rerun cost a round trip
+    # per click and could overwrite a change made meanwhile through the MCP.
+    if cfg != _cfg_loaded:
+        save_config(_sb_client, ticker, cfg)
 
     # ── Fill hero card placeholder ──
     # Fair value / Buy price / Upside / Return, then Avg ROCE/ROE + FCF Yield
@@ -7915,12 +7934,25 @@ def _render_revenue_section(brev, prefix, empty_note=None):
                     unsafe_allow_html=True)
 
 
-# Which parqet logo URLs actually serve, cached a day. A module-level dict
-# rather than @st.cache_data because the answers get filled in from worker
-# threads, and because "does this public logo exist" is not user data — one
+# Which parqet logo URLs actually serve, cached a day. A plain dict rather
+# than @st.cache_data because the answers get filled in from worker threads,
+# and because "does this public logo exist" is not user data — one
 # container's answer is every session's answer.
+#
+# Held by st.cache_resource, not as `_LOGO_OK = {}`: this file is the main
+# script, which Streamlit re-executes on every rerun, so a bare module-level
+# dict started empty on every click. Every Watchlist rerun re-checked all
+# ~150 logos (11s measured locally, 2026-12-10), as did Portfolio, Holdings
+# and the Screener.
 _LOGO_OK_TTL = 86400.0
-_LOGO_OK: dict = {}
+
+
+@st.cache_resource(show_spinner=False)
+def _logo_ok_store() -> dict:
+    return {}
+
+
+_LOGO_OK: dict = _logo_ok_store()
 _LOGO_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
             "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36")
 
@@ -11746,7 +11778,7 @@ elif page == "Screener":
                             terminal_growth=TERMINAL_GROWTH_DEFAULT,
                         )
                         save_config(_sb_client, t, _cfg)
-                    st.cache_data.clear()
+                    _clear_watchlist_caches()
                     st.success(f"{t} added to watchlist — open it there to "
                                "author the DCF assumptions.")
                     st.rerun()

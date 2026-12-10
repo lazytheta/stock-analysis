@@ -183,7 +183,8 @@ class TestSlimConfigLoad:
         build these rows remains forbidden."""
         import re
         src = open("streamlit_app.py").read().split("\n")
-        start = next(i for i, line in enumerate(src) if "_cached_watchlist" in line)
+        start = next(i for i, line in enumerate(src)
+                     if 'load_profiler.timed("watchlist listing")' in line)
         einde = start
         for i in range(start, min(start + 900, len(src))):
             if re.match(r"^def |^# ══", src[i]) and i > start + 50:
