@@ -69,6 +69,11 @@ def _fiscal_years(fund, end_month):
         shares = at("shares")
         if not shares or shares <= 0:
             continue
+        # A year EDGAR has not filled yet (TSM's latest 20-F year arrives
+        # empty) would otherwise become "the latest year" and blank every
+        # multiple from its date on.
+        if at("revenue") is None and at("net_income") is None:
+            continue
         net_debt = (at("total_debt") or 0) - (at("cash") or 0) - (at("short_term_investments") or 0)
         out.append((_available_from(int(y), end_month),
                     {"year": int(y), "shares": shares, "net_debt": net_debt,
@@ -124,8 +129,11 @@ def series(closes, fund, end_month=12, today=None, live_price=None):
         if price:
             latest = _num((fund or {}).get("shares_latest"))
             fy = fys[-1][1]
+            shares = latest if latest and latest > 0 else None
             current = {"day": (today or date.today()).isoformat(), "fy": fy["year"],
-                       **_multiples(price, fy, latest if latest and latest > 0 else None)}
+                       "mcap": price * (shares or fy["shares"]) / 1e6,
+                       "net_debt": fy["net_debt"],
+                       **_multiples(price, fy, shares)}
     return {"points": points, "current": current}
 
 
@@ -147,6 +155,92 @@ def stats(points, current, key, years=10, today=None):
             "low": min(vals), "high": max(vals), "current": cur,
             "percentile": None if cur is None else _percentile(vals, cur),
             "vs_median_pct": None if cur is None else (cur / statistics.median(vals) - 1) * 100}
+
+
+# ── which multiple fits this company ───────────────────────────────────────
+
+FIT_YEARS = 5             # judged on the last five fiscal years
+LOSS_YEARS = 2            # this many loss years and earnings multiples have gaps
+CONVERSION_LOW = 0.6      # FCF below 60% of net income: capex hides the earnings
+CONVERSION_HIGH = 1.5     # FCF above 150% of net income: earnings understate cash
+NET_DEBT_SHARE = 0.25     # net debt (or net cash) beyond 25% of market cap
+
+_FIT_ORDER = {            # what to fall back to when the pick has no history
+    "pe": ["pe", "ev_ebit", "p_fcf", "ev_sales"],
+    "ev_ebit": ["ev_ebit", "pe", "p_fcf", "ev_sales"],
+    "p_fcf": ["p_fcf", "pe", "ev_ebit", "ev_sales"],
+    "ev_sales": ["ev_sales", "ev_ebit", "pe", "p_fcf"],
+}
+
+
+# SIC codes whose balance sheet IS the business: banks and other depository
+# and credit institutions (6000-6199, card issuers such as AXP at 6199),
+# brokers, dealers and exchanges (6200-6211), insurers (6300-6411). Not
+# 6282 investment advice or 6500+ real estate: their debt is financing.
+_BALANCE_SHEET_SIC = ((6000, 6211), (6300, 6411))
+
+
+def balance_sheet_business(sic) -> bool:
+    try:
+        sic = int(sic)
+    except (TypeError, ValueError):
+        return False
+    return any(lo <= sic <= hi for lo, hi in _BALANCE_SHEET_SIC)
+
+
+def _last(fund, key, n=FIT_YEARS):
+    seq = [_num(v) for v in (fund or {}).get(key) or []]
+    return seq[-n:]
+
+
+def _fit_rule(fund, current, is_float):
+    """(key, reason) from the company's own figures; first matching rule wins."""
+    if is_float:
+        return "pe", ("A balance-sheet business (bank, broker, exchange or insurer): debt and cash "
+                      "are its raw material, not its financing, so EV and free cash "
+                      "flow say little. Earnings are the yardstick.")
+    ni, oi = _last(fund, "net_income"), _last(fund, "operating_income")
+    losses = sum(1 for a, b in zip(ni, oi)
+                 if (a is not None and a <= 0) or (b is not None and b <= 0))
+    if losses >= LOSS_YEARS:
+        return "ev_sales", (f"Losses in {losses} of the last {len(ni)} years, so earnings "
+                            "multiples have gaps. Revenue is the only steady base.")
+    fcf = _last(fund, "fcf")
+    pairs = [(f, n) for f, n in zip(fcf, ni) if f is not None and n is not None]
+    sum_f, sum_n = sum(f for f, _ in pairs), sum(n for _, n in pairs)
+    conv = sum_f / sum_n if pairs and sum_n > 0 else None
+    if conv is not None and conv < CONVERSION_LOW:
+        return "ev_ebit", (f"Invests heavily: free cash flow was {conv:.0%} of net income "
+                           f"over {len(pairs)} years, so P/FCF reads expensive and swings with "
+                           "the capex cycle. EV/EBIT looks at operating profit before that "
+                           "spending and includes the debt that funds it.")
+    if conv is not None and conv > CONVERSION_HIGH:
+        return "p_fcf", (f"Cash runs well ahead of profit: free cash flow was {conv:.0%} of "
+                         "net income (amortisation and other non-cash charges), so P/E "
+                         "understates what it earns.")
+    mcap, nd = (current or {}).get("mcap"), (current or {}).get("net_debt")
+    if mcap and nd is not None and abs(nd) > NET_DEBT_SHARE * mcap:
+        what = "net debt" if nd > 0 else "net cash"
+        return "ev_ebit", (f"Its {what} is {abs(nd) / mcap:.0%} of the market cap. P/E "
+                           f"ignores that; EV/EBIT counts it.")
+    parts = (["Profitable every year"] if not losses else []) + \
+        ([f"free cash flow {conv:.0%} of net income"] if conv is not None else []) + \
+        ["little net debt or spare cash"]
+    text = ", ".join(parts)
+    return "pe", (text[0].upper() + text[1:]
+                  + ": nothing distorts the earnings, so P/E is the most direct yardstick.")
+
+
+def best_fit(fund, points, current, is_float=False, today=None):
+    """{"key", "label", "reason", "fallback_from"} — the multiple that suits
+    this company, by fixed rules on its own last five years, moved to the next
+    candidate when the pick has under two years of history."""
+    key, reason = _fit_rule(fund, current, is_float)
+    for k in _FIT_ORDER[key]:
+        if stats(points, current, k, 10, today):
+            return {"key": k, "label": METRICS[k][0], "reason": reason,
+                    "fallback_from": None if k == key else METRICS[key][0]}
+    return {"key": key, "label": METRICS[key][0], "reason": reason, "fallback_from": None}
 
 
 # ── presentation ───────────────────────────────────────────────────────────

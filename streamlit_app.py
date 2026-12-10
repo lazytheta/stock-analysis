@@ -606,6 +606,13 @@ def _earnings_history(ticker):
     return earnings_history.load_or_fetch(client, ticker)
 
 
+@st.cache_data(ttl=7 * 86400, show_spinner=False)
+def _sic_code(ticker):
+    """The SEC industry code from EDGAR's submissions file (it rarely changes)."""
+    from gather_data import fetch_company_submissions
+    return int(fetch_company_submissions(get_cik(ticker)).get("sic") or 0)
+
+
 @st.cache_data(ttl=86400, show_spinner=False)
 def _quarterly_results(ticker):
     """The last 12 quarters of revenue and diluted EPS from SEC companyfacts."""
@@ -5444,9 +5451,31 @@ def _dcf_editor(ticker):
                     _om = multiple_history.series(
                         _om_closes, fund, _om_endm,
                         live_price=live_price if live_price and live_price > 0 else None)
+                    import html as _om_html
                     _om_keys = list(multiple_history.METRICS)
+                    try:
+                        _om_float = compute_roce_metric(fund, cfg)[0] == "ROE"
+                    except Exception:
+                        _om_float = False
+                    if not _om_float:
+                        try:
+                            _om_float = multiple_history.balance_sheet_business(_sic_code(ticker))
+                        except Exception as e:
+                            logger.debug("SIC for %s unavailable: %s", ticker, e)
+                    _om_fit = multiple_history.best_fit(fund, _om["points"], _om["current"],
+                                                        is_float=_om_float)
+                    _om_fb = (f" ({_om_fit['fallback_from']} would fit better, but has "
+                              "under two years of history.)" if _om_fit["fallback_from"] else "")
+                    st.markdown(
+                        f'<div style="border-left:3px solid {T["accent"]};padding:6px 12px;'
+                        f'margin:4px 0 12px;background:{T.get("accent_fill", "transparent")};'
+                        f'border-radius:6px"><b>Best fit for this company: '
+                        f'{_om_html.escape(_om_fit["label"])}</b><br>'
+                        f'<span style="font-size:0.9rem">'
+                        f'{_om_html.escape(_om_fit["reason"] + _om_fb)}</span></div>',
+                        unsafe_allow_html=True)
                     _om_key = st.segmented_control(
-                        "Multiple", _om_keys, default="pe",
+                        "Multiple", _om_keys, default=_om_fit["key"],
                         format_func=lambda k: multiple_history.METRICS[k][0],
                         key=f"ownmult_{ticker}", label_visibility="collapsed") or "pe"
                     _om_txt = multiple_history.verdict(_om["points"], _om["current"], _om_key)

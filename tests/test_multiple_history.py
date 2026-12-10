@@ -90,3 +90,60 @@ def test_figure_builds():
 def test_valuation_tab_has_own_multiples():
     src = open("streamlit_app.py").read()
     assert '"Own multiples"' in src and "multiple_history.series(" in src
+
+
+# ── best fit ──────────────────────────────────────────────────────────────
+
+def _fit_fund(ni, oi=None, fcf=None):
+    n = len(ni)
+    return {"years": list(range(2021, 2021 + n)), "net_income": ni,
+            "operating_income": oi or [x * 1.3 for x in ni],
+            "fcf": fcf if fcf is not None else list(ni), "revenue": [1000] * n,
+            "shares": [100] * n}
+
+
+def _fit(fund, current=None, is_float=False):
+    return mh._fit_rule(fund, current or {"mcap": 10000, "net_debt": 0}, is_float)
+
+
+def test_fit_balance_sheet_business_is_pe():
+    key, why = _fit(_fit_fund([100] * 5, fcf=[400] * 5), is_float=True)
+    assert key == "pe" and "balance-sheet" in why
+
+
+def test_fit_two_loss_years_is_ev_sales():
+    assert _fit(_fit_fund([-5, -1, 10, 20, 30]))[0] == "ev_sales"
+
+
+def test_fit_heavy_capex_is_ev_ebit():
+    key, why = _fit(_fit_fund([100] * 5, fcf=[40] * 5))
+    assert key == "ev_ebit" and "40%" in why
+
+
+def test_fit_cash_ahead_of_profit_is_p_fcf():
+    assert _fit(_fit_fund([100] * 5, fcf=[200] * 5))[0] == "p_fcf"
+
+
+def test_fit_large_net_debt_is_ev_ebit():
+    key, why = _fit(_fit_fund([100] * 5), {"mcap": 1000, "net_debt": 500})
+    assert key == "ev_ebit" and "net debt is 50%" in why
+
+
+def test_fit_plain_compounder_is_pe():
+    key, why = _fit(_fit_fund([100] * 5, fcf=[90] * 5))
+    assert key == "pe" and why.startswith("Profitable every year")
+
+
+def test_fit_falls_back_when_pick_has_no_history():
+    pts = [{"day": f"20{18 + i // 12}-{i % 12 + 1:02d}-28", "pe": 20.0, "ev_ebit": None,
+            "p_fcf": None, "ev_sales": 3.0} for i in range(60)]
+    fund = _fit_fund([100] * 5, fcf=[40] * 5)  # wants EV/EBIT
+    out = mh.best_fit(fund, pts, {"mcap": 10000, "net_debt": 0, "pe": 20.0},
+                                    today=date(2023, 1, 31))
+    assert out["key"] == "pe" and out["fallback_from"] == "EV/EBIT"
+
+
+def test_balance_sheet_sic_ranges():
+    bs = mh.balance_sheet_business
+    assert bs(6021) and bs(6199) and bs(6211) and bs(6331)
+    assert not bs(6282) and not bs(7389) and not bs(None) and not bs("x")
