@@ -1,6 +1,6 @@
 # Moatpicker (consumentenversie van Lazy Theta) — ontwerp
 
-**Naam (besluit 2026-12-17): Moatpicker**, met een specht als logo/mascotte (geduldig tikken tot je onder de schors de waarde vindt; picker/pecker-knipoog zonder "pecker" in de naam). `moatpicker.com` was op 2026-12-17 niet geregistreerd (Verisign RDAP); de eigenaar koopt hem zelf. De naam Lazy Theta blijft voor de eigen wheel-app.
+**Naam (besluit 2026-12-17): Moatpicker**, met een specht als logo/mascotte (geduldig tikken tot je onder de schors de waarde vindt; picker/pecker-knipoog zonder "pecker" in de naam). `moatpicker.com` is op 2026-12-17 gekocht bij Porkbun (zelfde registrar en DNS als lazytheta.io). De naam Lazy Theta blijft voor de eigen wheel-app.
 
 Status: concept, 2026-12-17. Gekozen aanpak: **B** (nieuwe omgeving, nieuwe snelle voorkant, bestaande rekenkern).
 
@@ -105,7 +105,7 @@ Eerst gratis lanceren en op gratis tiers blijven tot er betaald wordt of limiete
 - **Supabase Free**: actief gehouden door de uurlijkse koersjob; nachtelijke export als eigen back-up (Free heeft geen back-ups); controleren dat er ruimte is voor een extra gratis project (max. 2 actief); Resend (gratis) als SMTP voor inlogmails.
 - **Vercel Hobby** zolang er geen betaling of advertenties zijn; bij betaald → Pro.
 - **Cloud Run** binnen het gratis tegoed, min-instances 0 (koude start van enkele seconden geaccepteerd); GCP-project moet aan een open betaalaccount hangen.
-- **Domein**: `moatpicker.com` (≈ €10–15/jaar, door de eigenaar zelf te kopen); app op `moatpicker.com`, MCP later op `mcp.moatpicker.com`. Fase 1 gebruikt de run.app-URL.
+- **Domein**: `moatpicker.com` (gekocht, Porkbun); app op `moatpicker.com`, MCP later op `mcp.moatpicker.com`. Fase 1 gebruikt de run.app-URL.
 - Verdienmodel v1: gratis, met een limiet per gebruiker (voorstel: 10 tickers) tegen misbruik.
 
 ## Ontwerperskeuzes voor de nog open punten (gebruiker kan corrigeren)
