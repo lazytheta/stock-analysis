@@ -205,3 +205,32 @@ def test_shared_tool_passes_calling_user(monkeypatch):
                         lambda t, user_id=None: seen.update(t=t, u=user_id) or {})
     call_tool(consumer_mcp_endpoint, "get_config", {"ticker": "MSFT"}, user_id="user-B")
     assert seen == {"t": "MSFT", "u": "user-B"}
+
+
+# ---- save_to_watchlist mag de toevoegregels niet omzeilen ----
+
+
+def test_save_to_watchlist_refuses_ticker_not_on_list(monkeypatch, mock_store):
+    called = []
+    monkeypatch.setattr(mcp_server, "_save_to_watchlist_impl",
+                        lambda **kw: called.append(kw) or "saved")
+    mock_store.load_config.return_value = None
+    r = call_tool(consumer_mcp_endpoint, "save_to_watchlist",
+                  {"ticker": " asml ", "config": {"x": 1}}, user_id="u1")
+    assert "add_ticker" in text_of(r)
+    assert "ASML" in text_of(r)
+    mock_store.save_config.assert_not_called()
+    assert called == []
+    args, kwargs = mock_store.load_config.call_args
+    assert args[1] == "ASML" and kwargs["user_id"] == "u1"
+
+
+def test_save_to_watchlist_delegates_for_ticker_on_list(monkeypatch, mock_store):
+    called = []
+    monkeypatch.setattr(mcp_server, "_save_to_watchlist_impl",
+                        lambda **kw: called.append(kw) or "saved")
+    mock_store.load_config.return_value = {"company": "Microsoft"}
+    r = call_tool(consumer_mcp_endpoint, "save_to_watchlist",
+                  {"ticker": "msft", "config": {"x": 1}}, user_id="user-C")
+    assert text_of(r) == "saved"
+    assert called == [{"ticker": "MSFT", "cfg": {"x": 1}, "user_id": "user-C"}]

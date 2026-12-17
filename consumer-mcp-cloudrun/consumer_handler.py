@@ -109,13 +109,25 @@ async def _tool_add_ticker(user_id: str, args: dict) -> Any:
             "starting with get_fundamentals.")
 
 
-# ---- afwijkende handler voor een gedeelde tool ----
+# ---- afwijkende handlers voor gedeelde tools ----
 
 
 async def _tool_get_prescan_prompts(user_id: str, args: dict) -> Any:
     # Consumenten krijgen altijd de gedeelde bibliotheek, nooit eigen prompts.
     return mcp_server._get_prescan_prompts_impl(
         args["ticker"], user_id=user_id, shared_library=True)
+
+
+async def _tool_save_to_watchlist(user_id: str, args: dict) -> Any:
+    # LazyTheta's save_to_watchlist maakt een rij aan voor een onbekende
+    # ticker; hier zou dat de US-only- en 10-tickerregel omzeilen. Nieuwe
+    # tickers gaan uitsluitend via add_ticker.
+    ticker = str(args["ticker"]).strip().upper()
+    client = mcp_server.get_supabase_client()
+    if mcp_server.config_store.load_config(client, ticker, user_id=user_id) is None:
+        return f"{ticker} is not on your list; use add_ticker first."
+    return await mcp_handler.TOOL_HANDLERS["save_to_watchlist"](
+        user_id, {**args, "ticker": ticker})
 
 
 _NEW_TOOLS: dict[str, dict] = {
@@ -147,6 +159,7 @@ _OVERRIDE_HANDLERS: dict[str, Callable[[str, dict], Awaitable[Any]]] = {
     "get_started": _tool_get_started,
     "add_ticker": _tool_add_ticker,
     "get_prescan_prompts": _tool_get_prescan_prompts,
+    "save_to_watchlist": _tool_save_to_watchlist,
 }
 
 
