@@ -887,137 +887,172 @@ TOOL_HANDLERS: dict[str, Callable[[str, dict], Awaitable[Any]]] = {
 # ---- JSON-RPC dispatch ----
 
 
-async def _handle_one(message: dict, user_id: str | None) -> dict | None:
-    method = message.get("method")
-    params = message.get("params") or {}
-    request_id = message.get("id")
-    is_notification = "id" not in message
+def _make_handle_one(
+    tools: list[dict],
+    handlers: dict[str, Callable[[str, dict], Awaitable[Any]]],
+    server_name: str,
+    instructions: str | None = None,
+) -> Callable[[dict, str | None], Awaitable[dict | None]]:
+    """JSON-RPC-afhandeling voor één bericht, gebonden aan een toolset."""
 
-    if method == "initialize":
-        return {
-            "jsonrpc": "2.0",
-            "id": request_id,
-            "result": {
-                "protocolVersion": params.get("protocolVersion", PROTOCOL_VERSION),
-                "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
-            },
-        }
+    async def handle_one(message: dict, user_id: str | None) -> dict | None:
+        method = message.get("method")
+        params = message.get("params") or {}
+        request_id = message.get("id")
+        is_notification = "id" not in message
 
-    if method in ("notifications/initialized", "notifications/cancelled", "notifications/progress"):
-        return None
-
-    if method == "ping":
-        return {"jsonrpc": "2.0", "id": request_id, "result": {}}
-
-    if method == "tools/list":
-        return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": TOOLS}}
-
-    if method == "tools/call":
-        if not user_id:
-            return {
+        if method == "initialize":
+            response = {
                 "jsonrpc": "2.0",
                 "id": request_id,
-                "error": {"code": -32001, "message": "Authenticated user required"},
+                "result": {
+                    "protocolVersion": params.get("protocolVersion", PROTOCOL_VERSION),
+                    "capabilities": {"tools": {"listChanged": False}},
+                    "serverInfo": {"name": server_name, "version": SERVER_VERSION},
+                },
             }
-        tool_name = params.get("name")
-        arguments = params.get("arguments") or {}
-        handler = TOOL_HANDLERS.get(tool_name)
-        if handler is None:
-            return {
-                "jsonrpc": "2.0",
-                "id": request_id,
-                "error": {"code": -32602, "message": f"Unknown tool: {tool_name}"},
-            }
-        try:
-            result = await handler(user_id, arguments)
-        except (KeyError, ValueError) as e:
+            if instructions is not None:
+                response["result"]["instructions"] = instructions
+            return response
+
+        if method in ("notifications/initialized", "notifications/cancelled", "notifications/progress"):
+            return None
+
+        if method == "ping":
+            return {"jsonrpc": "2.0", "id": request_id, "result": {}}
+
+        if method == "tools/list":
+            return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": tools}}
+
+        if method == "tools/call":
+            if not user_id:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "error": {"code": -32001, "message": "Authenticated user required"},
+                }
+            tool_name = params.get("name")
+            arguments = params.get("arguments") or {}
+            handler = handlers.get(tool_name)
+            if handler is None:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "error": {"code": -32602, "message": f"Unknown tool: {tool_name}"},
+                }
+            try:
+                result = await handler(user_id, arguments)
+            except (KeyError, ValueError) as e:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "result": {
+                        "content": [{"type": "text", "text": f"Error: {e}"}],
+                        "isError": True,
+                    },
+                }
+            except Exception as e:
+                logger.exception("Tool %s failed", tool_name)
+                return {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "result": {
+                        "content": [{"type": "text", "text": f"Internal error: {e}"}],
+                        "isError": True,
+                    },
+                }
+
+            # Tool impls return JSON strings; we wrap as text content.
+            text = result if isinstance(result, str) else json.dumps(result, default=str)
             return {
                 "jsonrpc": "2.0",
                 "id": request_id,
                 "result": {
-                    "content": [{"type": "text", "text": f"Error: {e}"}],
-                    "isError": True,
-                },
-            }
-        except Exception as e:
-            logger.exception("Tool %s failed", tool_name)
-            return {
-                "jsonrpc": "2.0",
-                "id": request_id,
-                "result": {
-                    "content": [{"type": "text", "text": f"Internal error: {e}"}],
-                    "isError": True,
+                    "content": [{"type": "text", "text": text}],
+                    "isError": False,
                 },
             }
 
-        # Tool impls return JSON strings; we wrap as text content.
-        text = result if isinstance(result, str) else json.dumps(result, default=str)
+        if is_notification:
+            return None
         return {
             "jsonrpc": "2.0",
             "id": request_id,
-            "result": {
-                "content": [{"type": "text", "text": text}],
-                "isError": False,
-            },
+            "error": {"code": -32601, "message": f"Method not found: {method}"},
         }
 
-    if is_notification:
-        return None
-    return {
-        "jsonrpc": "2.0",
-        "id": request_id,
-        "error": {"code": -32601, "message": f"Method not found: {method}"},
-    }
+    return handle_one
 
 
-async def mcp_endpoint(request: Request) -> Response:
-    try:
-        if request.method == "GET":
-            return JSONResponse(
-                {"jsonrpc": "2.0", "id": None,
-                 "error": {"code": -32600, "message": "GET not supported"}},
-                status_code=405,
-            )
-        if request.method == "DELETE":
-            return Response(status_code=200)
+_handle_one = _make_handle_one(TOOLS, TOOL_HANDLERS, SERVER_NAME)
 
+
+def make_mcp_endpoint(
+    tools: list[dict],
+    handlers: dict[str, Callable[[str, dict], Awaitable[Any]]],
+    server_name: str,
+    instructions: str | None = None,
+) -> Callable[[Request], Awaitable[Response]]:
+    """Starlette-endpoint voor /mcp met deze toolset.
+
+    De user_id komt altijd uit scope["state"] (gezet door de auth-middleware)
+    en gaat mee naar elke handler. Met `instructions` krijgt de
+    initialize-response een "instructions"-veld; zonder blijft die exact gelijk.
+    """
+    handle_one = _make_handle_one(tools, handlers, server_name, instructions)
+
+    async def mcp_endpoint(request: Request) -> Response:
         try:
-            body = await request.json()
-        except Exception:
-            return JSONResponse(
-                {"jsonrpc": "2.0", "id": None,
-                 "error": {"code": -32700, "message": "Parse error"}},
-                status_code=400,
-            )
+            if request.method == "GET":
+                return JSONResponse(
+                    {"jsonrpc": "2.0", "id": None,
+                     "error": {"code": -32600, "message": "GET not supported"}},
+                    status_code=405,
+                )
+            if request.method == "DELETE":
+                return Response(status_code=200)
 
-        user_id = request.scope.get("state", {}).get("user_id")
+            try:
+                body = await request.json()
+            except Exception:
+                return JSONResponse(
+                    {"jsonrpc": "2.0", "id": None,
+                     "error": {"code": -32700, "message": "Parse error"}},
+                    status_code=400,
+                )
 
-        if isinstance(body, list):
-            responses = []
-            for msg in body:
-                r = await _handle_one(msg, user_id)
-                if r is not None:
-                    responses.append(r)
-            if not responses:
+            user_id = request.scope.get("state", {}).get("user_id")
+
+            if isinstance(body, list):
+                responses = []
+                for msg in body:
+                    r = await handle_one(msg, user_id)
+                    if r is not None:
+                        responses.append(r)
+                if not responses:
+                    return Response(status_code=202)
+                return JSONResponse(responses)
+
+            if not isinstance(body, dict):
+                return JSONResponse(
+                    {"jsonrpc": "2.0", "id": None,
+                     "error": {"code": -32600, "message": "Invalid request"}},
+                    status_code=400,
+                )
+
+            response = await handle_one(body, user_id)
+            if response is None:
                 return Response(status_code=202)
-            return JSONResponse(responses)
-
-        if not isinstance(body, dict):
+            return JSONResponse(response)
+        except Exception:
+            logger.exception("mcp_endpoint failed")
             return JSONResponse(
                 {"jsonrpc": "2.0", "id": None,
-                 "error": {"code": -32600, "message": "Invalid request"}},
-                status_code=400,
+                 "error": {"code": -32603, "message": "Internal server error"}},
+                status_code=500,
             )
 
-        response = await _handle_one(body, user_id)
-        if response is None:
-            return Response(status_code=202)
-        return JSONResponse(response)
-    except Exception:
-        logger.exception("mcp_endpoint failed")
-        return JSONResponse(
-            {"jsonrpc": "2.0", "id": None,
-             "error": {"code": -32603, "message": "Internal server error"}},
-            status_code=500,
-        )
+    return mcp_endpoint
+
+
+mcp_endpoint = make_mcp_endpoint(TOOLS, TOOL_HANDLERS, SERVER_NAME)

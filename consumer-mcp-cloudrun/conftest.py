@@ -2,18 +2,65 @@
 
 Zet de repo-root op sys.path zodat `import mcp_auth` werkt en levert een
 minimale Starlette-app met de OAuth-routes van de gedeelde auth-brug.
+
+consumer_handler.py doet `import mcp_handler` en hoort dan LazyTheta's
+dispatcher te krijgen (in de Docker-image staat die naast consumer_handler).
+notes-mcp-cloudrun heeft een eigen `mcp_handler.py`; wie als eerste in
+sys.modules staat zou anders winnen. Daarom laden we beide bestanden hier
+expliciet per pad, met een tijdelijke sys.modules-wissel (zelfde patroon als
+lazytheta-mcp-cloudrun/conftest.py). consumer_handler houdt daarna zelf een
+verwijzing naar de juiste mcp_handler-module; alleen de unieke naam
+`consumer_handler` blijft in sys.modules staan.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import sys
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+HERE = Path(__file__).resolve().parent
+REPO_ROOT = HERE.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.append(str(REPO_ROOT))
+
+_LAZYTHETA_HANDLER = REPO_ROOT / "lazytheta-mcp-cloudrun" / "mcp_handler.py"
+
+
+def _load_consumer_handler():
+    if "consumer_handler" in sys.modules:
+        return sys.modules["consumer_handler"]
+    saved = sys.modules.pop("mcp_handler", None)
+    try:
+        spec = importlib.util.spec_from_file_location("mcp_handler", _LAZYTHETA_HANDLER)
+        handler = importlib.util.module_from_spec(spec)
+        sys.modules["mcp_handler"] = handler
+        spec.loader.exec_module(handler)
+
+        spec = importlib.util.spec_from_file_location(
+            "consumer_handler", HERE / "consumer_handler.py")
+        consumer = importlib.util.module_from_spec(spec)
+        sys.modules["consumer_handler"] = consumer
+        try:
+            spec.loader.exec_module(consumer)
+        except BaseException:
+            sys.modules.pop("consumer_handler", None)
+            raise
+        return consumer
+    finally:
+        if saved is None:
+            sys.modules.pop("mcp_handler", None)
+        else:
+            sys.modules["mcp_handler"] = saved
+
+
+# Zonder consumer_handler.py (vóór de implementatie) faalt de import in de
+# testfile zelf luid; de overige consumer-tests blijven dan draaien.
+if (HERE / "consumer_handler.py").exists():
+    _load_consumer_handler()
 
 
 @pytest.fixture(autouse=True)
@@ -51,3 +98,26 @@ def client():
         Route("/oauth/authorize", mcp_auth.oauth_authorize, methods=["GET"]),
     ])
     return TestClient(app)
+
+
+@pytest.fixture
+def mock_store(monkeypatch):
+    """config_store + Supabase-client van mcp_server vervangen door mocks."""
+    import mcp_server
+
+    store = MagicMock()
+    monkeypatch.setattr(mcp_server, "config_store", store)
+    monkeypatch.setattr(mcp_server, "get_supabase_client", lambda: MagicMock())
+    return store
+
+
+@pytest.fixture
+def mock_base_config(monkeypatch):
+    """build_base_config zonder EDGAR: een minimale feitenconfig."""
+    import mcp_server
+
+    def fake(ticker, stock_price=0):
+        return {"ticker": ticker.upper(), "company": f"{ticker.upper()} Inc."}
+
+    monkeypatch.setattr(mcp_server.gather_data, "build_base_config", fake)
+    return fake
