@@ -41,7 +41,21 @@ async def health(request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok", "service": "moatpicker-mcp"})
 
 
+LAZYTHETA_PROJECT_REF = "dacmqkjvofqqjfsfrtlp"
+
+
+def _guard_supabase_project() -> None:
+    """Refuse to start against the live LazyTheta Supabase project."""
+    if LAZYTHETA_PROJECT_REF in os.environ.get("SUPABASE_URL", ""):
+        raise RuntimeError(
+            "SUPABASE_URL points at the LazyTheta Supabase project "
+            f"({LAZYTHETA_PROJECT_REF}). Moatpicker must use its own project "
+            "and the MOATPICKER_* secrets; refusing to start."
+        )
+
+
 def create_app():
+    _guard_supabase_project()
     routes = [
         Route("/health", health, methods=["GET"]),
         Route(

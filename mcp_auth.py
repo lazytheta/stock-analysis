@@ -288,11 +288,17 @@ async def oauth_authorize_magic(request: Request) -> Response:
     callback = f"{base}/oauth/magic-callback?state={state_jwt}"
 
     # Trigger Supabase magic link; the email link redirects to our callback.
+    otp_body = {"email": email, "options": {"email_redirect_to": callback}}
+    # Owner-only deployments (Moatpicker phase 1) set MCP_ALLOW_SIGNUP=false so
+    # an unknown email cannot create an account. Read per request; unset keeps
+    # the LazyTheta behaviour.
+    if os.environ.get("MCP_ALLOW_SIGNUP", "") == "false":
+        otp_body["create_user"] = False
     try:
         async with httpx.AsyncClient(timeout=15) as http:
             resp = await http.post(
                 f"{_supabase_url()}/auth/v1/otp",
-                json={"email": email, "options": {"email_redirect_to": callback}},
+                json=otp_body,
                 headers={
                     "apikey": _supabase_anon_key(),
                     "Content-Type": "application/json",

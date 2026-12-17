@@ -234,3 +234,13 @@ def test_save_to_watchlist_delegates_for_ticker_on_list(monkeypatch, mock_store)
                   {"ticker": "msft", "config": {"x": 1}}, user_id="user-C")
     assert text_of(r) == "saved"
     assert called == [{"ticker": "MSFT", "cfg": {"x": 1}, "user_id": "user-C"}]
+
+
+def test_consumer_descriptions_have_no_lazytheta_aspirant_text():
+    tools = {t["name"]: t for t in CONSUMER_TOOLS}
+    for name in ("set_category", "save_to_watchlist"):
+        assert "aspirant" not in tools[name]["description"].lower()
+    assert "add_ticker" in tools["save_to_watchlist"]["description"]
+    import mcp_handler
+    shared = {t["name"]: t for t in mcp_handler.TOOLS}
+    assert shared["set_category"]["description"] != tools["set_category"]["description"]

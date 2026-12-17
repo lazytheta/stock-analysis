@@ -163,6 +163,22 @@ _OVERRIDE_HANDLERS: dict[str, Callable[[str, dict], Awaitable[Any]]] = {
 }
 
 
+_DESCRIPTION_OVERRIDES: dict[str, str] = {
+    "set_category": (
+        "Move a company already on the user's list to a category. Accepted "
+        "categories: Yes, Maybe, Watch Later, No, Uncategorized. Use it to file "
+        "the company under the category that fits your conclusion after the "
+        "valuation."
+    ),
+    "save_to_watchlist": (
+        "Save or merge a DCF config (revenue growth, operating margin and other "
+        "inputs) for a ticker that is already on the user's list; fields you "
+        "leave out keep their current value. A new ticker must be added with "
+        "add_ticker first."
+    ),
+}
+
+
 def _build_tools() -> list[dict]:
     shared = {t["name"]: t for t in mcp_handler.TOOLS}
     tools = []
@@ -170,6 +186,8 @@ def _build_tools() -> list[dict]:
         # Diepe kopie: de gedeelde TOOLS-lijst van LazyTheta blijft onaangeroerd.
         tool = copy.deepcopy(_NEW_TOOLS.get(name) or shared[name])
         tool["annotations"] = _annotations(name)
+        if name in _DESCRIPTION_OVERRIDES:
+            tool["description"] = _DESCRIPTION_OVERRIDES[name]
         tools.append(tool)
     return tools
 

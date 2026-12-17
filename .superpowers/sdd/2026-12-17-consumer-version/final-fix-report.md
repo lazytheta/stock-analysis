@@ -1,0 +1,7 @@
+# Final fix wave report
+
+1. CRITICAL secrets: README deploy now uses MOATPICKER_* secret names, includes `gcloud secrets create` steps (placeholders for keys), bold never-reuse warning, MCP_ALLOW_SIGNUP in env table and --set-env-vars. main.py `_guard_supabase_project()` (called in create_app) raises RuntimeError if SUPABASE_URL contains dacmqkjvofqqjfsfrtlp. Tests: test_consumer_main.py (refuse + accept Moatpicker URL). Plan Task 7 Steps 2/3 rewritten (MOATPICKER_*, builds submit + run deploy --image), new Step 3b: disable sign-ups in Supabase project pkikwcafzbyonuugtbvj.
+2. Tool descriptions: consumer_handler `_DESCRIPTION_OVERRIDES` for set_category (Yes, Maybe, Watch Later, No, Uncategorized; from aspirant.CATEGORIES minus Aspirant, which set_category refuses to assign) and save_to_watchlist (mentions add_ticker). Test in test_consumer_handler.py; shared TOOLS untouched.
+3. MCP_ALLOW_SIGNUP: mcp_auth.oauth_authorize_magic reads env per request; "false" adds top-level `create_user: false` to the REST /auth/v1/otp body (code uses REST via httpx, not the supabase client). Unset: body identical to before. Tests in test_consumer_auth.py capture the posted JSON via a stubbed httpx.AsyncClient.
+
+Verification: `python3 -m ruff check .` -> All checks passed. `python3 -m pytest test_tastytrade_api.py test_ibkr_api.py test_mcp_server.py notes-mcp-cloudrun/test_notes_mcp.py lazytheta-mcp-cloudrun/test_app.py consumer-mcp-cloudrun/ -q` -> 313 passed.

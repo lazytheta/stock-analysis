@@ -32,3 +32,18 @@ def test_oauth_discovery_routes_present(client):
     for path in ("/.well-known/oauth-authorization-server",
                  "/.well-known/oauth-protected-resource"):
         assert client.get(path).status_code == 200
+
+
+def test_create_app_refuses_lazytheta_supabase_project(monkeypatch):
+    import main
+
+    monkeypatch.setenv("SUPABASE_URL", "https://dacmqkjvofqqjfsfrtlp.supabase.co")
+    with pytest.raises(RuntimeError, match="LazyTheta"):
+        main.create_app()
+
+
+def test_create_app_accepts_moatpicker_supabase_project(monkeypatch):
+    import main
+
+    monkeypatch.setenv("SUPABASE_URL", "https://pkikwcafzbyonuugtbvj.supabase.co")
+    assert main.create_app() is not None

@@ -17,8 +17,10 @@ serves the slim consumer tool set from `consumer_handler.py`
 | `MCP_BRAND_NAME` | Login-page brand: `Moatpicker` |
 | `MCP_ACCOUNT_HINT` | Login-page hint: `Log in met je Moatpicker-account.` |
 | `MCP_SIGNUP_HTML` | Raw HTML signup line; `""` for none (unset = LazyTheta default) |
+| `MCP_ALLOW_SIGNUP` | `false` = magic-link request sends `create_user: false` (owner-only; unset = LazyTheta behaviour) |
 
-The three `MCP_*` variables are read at render time; unset gives the LazyTheta text.
+The `MCP_*` variables are read at render/request time; unset gives the LazyTheta behaviour.
+`main.py` refuses to start when `SUPABASE_URL` contains the LazyTheta project ref.
 
 ## Local development
 
@@ -35,6 +37,7 @@ export SUPABASE_SERVICE_KEY="..."
 export MCP_BRAND_NAME="Moatpicker"
 export MCP_ACCOUNT_HINT="Log in met je Moatpicker-account."
 export MCP_SIGNUP_HTML=""
+export MCP_ALLOW_SIGNUP=false
 
 PYTHONPATH=.:lazytheta-mcp-cloudrun python3 consumer-mcp-cloudrun/main.py
 curl http://localhost:8080/health
@@ -60,6 +63,19 @@ Cloud Build first, then deploy it.
 PROJECT=stock-analysis-489016
 IMAGE=europe-west4-docker.pkg.dev/$PROJECT/cloud-run-source-deploy/moatpicker-mcp
 
+# One-time: dedicated Moatpicker secrets (Supabase project pkikwcafzbyonuugtbvj).
+# **Never reuse the LazyTheta secret names (JWT_SIGNING_KEY, SUPABASE_URL,
+# SUPABASE_SERVICE_KEY, SUPABASE_ANON_KEY): they point at the LIVE LazyTheta
+# database and token-signing key in this same GCP project.**
+python3 -c 'import secrets; print(secrets.token_urlsafe(48))' | \
+    gcloud secrets create MOATPICKER_JWT_SIGNING_KEY --project $PROJECT --data-file=-
+printf '%s' 'https://pkikwcafzbyonuugtbvj.supabase.co' | \
+    gcloud secrets create MOATPICKER_SUPABASE_URL --project $PROJECT --data-file=-
+printf '%s' '<moatpicker-service-key>' | \
+    gcloud secrets create MOATPICKER_SUPABASE_SERVICE_KEY --project $PROJECT --data-file=-
+printf '%s' '<moatpicker-anon-key>' | \
+    gcloud secrets create MOATPICKER_SUPABASE_ANON_KEY --project $PROJECT --data-file=-
+
 # Build with Dockerfile.consumer-mcp
 cat > /tmp/cloudbuild-consumer.yaml <<YAML
 steps:
@@ -80,8 +96,8 @@ gcloud run deploy moatpicker-mcp \
     --timeout 600 \
     --min-instances 0 \
     --max-instances 5 \
-    --set-env-vars 'MCP_BRAND_NAME=Moatpicker,MCP_ACCOUNT_HINT=Log in met je Moatpicker-account.,MCP_SIGNUP_HTML=' \
-    --set-secrets="JWT_SIGNING_KEY=JWT_SIGNING_KEY:latest,SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_SERVICE_KEY=SUPABASE_SERVICE_KEY:latest,SUPABASE_ANON_KEY=SUPABASE_ANON_KEY:latest"
+    --set-env-vars 'MCP_BRAND_NAME=Moatpicker,MCP_ACCOUNT_HINT=Log in met je Moatpicker-account.,MCP_SIGNUP_HTML=,MCP_ALLOW_SIGNUP=false' \
+    --set-secrets="JWT_SIGNING_KEY=MOATPICKER_JWT_SIGNING_KEY:latest,SUPABASE_URL=MOATPICKER_SUPABASE_URL:latest,SUPABASE_SERVICE_KEY=MOATPICKER_SUPABASE_SERVICE_KEY:latest,SUPABASE_ANON_KEY=MOATPICKER_SUPABASE_ANON_KEY:latest"
 ```
 
 Logs: `gcloud run services logs tail moatpicker-mcp --region europe-west4`.
