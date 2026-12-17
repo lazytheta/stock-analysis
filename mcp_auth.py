@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import html
 import os
 import time
 from urllib.parse import urlencode
@@ -140,7 +141,7 @@ async def oauth_register(request: Request) -> JSONResponse:
 _LOGIN_HTML = """<!doctype html>
 <html lang="nl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>LazyTheta — log in</title>
+<title>{title}</title>
 <style>
 body{{font-family:-apple-system,system-ui,sans-serif;max-width:420px;margin:64px auto;padding:0 16px;color:#111;}}
 h1{{margin:0 0 8px;font-size:1.4rem;}}
@@ -157,8 +158,8 @@ button:hover{{background:#5a7561;}}
 .err{{background:#fff5f5;border:1px solid #fdb;padding:12px;border-radius:8px;color:#900;margin-bottom:16px;font-size:0.9rem;}}
 .note{{color:#888;font-size:0.85rem;margin-top:16px;}}
 </style></head><body>
-<h1>LazyTheta MCP</h1>
-<p class="sub">Log in met je lazytheta.io account.</p>
+<h1>{brand}</h1>
+<p class="sub">{hint}</p>
 {error_block}
 <div class="tab-group">
   <div class="tab active" data-tab="magic">Magic link</div>
@@ -178,7 +179,7 @@ button:hover{{background:#5a7561;}}
   <input type="password" name="password" required>
   <button type="submit">Inloggen</button>
 </form>
-<p class="note">Geen account? Registreer eerst op <a href="https://lazytheta.io">lazytheta.io</a>.</p>
+{signup_block}
 <script>
 document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', e => {{
   document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
@@ -188,6 +189,34 @@ document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', e => 
 }}));
 </script>
 </body></html>"""
+
+
+_DEFAULT_BRAND = "LazyTheta MCP"
+_DEFAULT_HINT = "Log in met je lazytheta.io account."
+_DEFAULT_SIGNUP_HTML = (
+    '<p class="note">Geen account? Registreer eerst op '
+    '<a href="https://lazytheta.io">lazytheta.io</a>.</p>'
+)
+
+
+def _render_login(state_jwt: str, error_block: str = "") -> str:
+    """Render the login page; branding comes from env at request time.
+
+    MCP_BRAND_NAME / MCP_ACCOUNT_HINT are escaped; MCP_SIGNUP_HTML is raw
+    HTML configured by the deployment owner (empty string hides the line).
+    """
+    brand = os.environ.get("MCP_BRAND_NAME", _DEFAULT_BRAND)
+    hint = os.environ.get("MCP_ACCOUNT_HINT", _DEFAULT_HINT)
+    signup = os.environ.get("MCP_SIGNUP_HTML", _DEFAULT_SIGNUP_HTML)
+    title = "LazyTheta" if brand == _DEFAULT_BRAND else brand
+    return _LOGIN_HTML.format(
+        state_jwt=state_jwt,
+        error_block=error_block,
+        title=f"{html.escape(title)} — log in",
+        brand=html.escape(brand),
+        hint=html.escape(hint),
+        signup_block=signup,
+    )
 
 
 def _html_error(message: str, status_code: int = 400) -> HTMLResponse:
@@ -237,7 +266,7 @@ async def oauth_authorize(request: Request) -> Response:
         ttl_seconds=STATE_TTL,
     )
 
-    return HTMLResponse(_LOGIN_HTML.format(state_jwt=state_jwt, error_block=""))
+    return HTMLResponse(_render_login(state_jwt))
 
 
 # ---- Magic link path: send OTP, redirect to claude.ai after callback ----
