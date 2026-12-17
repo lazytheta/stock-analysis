@@ -1,4 +1,6 @@
-# Lazy Theta consumentenversie — ontwerp
+# Moatpicker (consumentenversie van Lazy Theta) — ontwerp
+
+**Naam (besluit 2026-12-17): Moatpicker**, met een specht als logo/mascotte (geduldig tikken tot je onder de schors de waarde vindt; picker/pecker-knipoog zonder "pecker" in de naam). `moatpicker.com` was op 2026-12-17 niet geregistreerd (Verisign RDAP); de eigenaar koopt hem zelf. De naam Lazy Theta blijft voor de eigen wheel-app.
 
 Status: concept, 2026-12-17. Gekozen aanpak: **B** (nieuwe omgeving, nieuwe snelle voorkant, bestaande rekenkern).
 
@@ -6,7 +8,7 @@ Status: concept, 2026-12-17. Gekozen aanpak: **B** (nieuwe omgeving, nieuwe snel
 
 Lazy Theta loopt vast op vertrouwen: nieuwe gebruikers willen hun broker (Tastytrade, IBKR, Trading 212) niet koppelen aan een app die ze niet kennen, en de huidige app begint precies met die vraag ("Connect Tastytrade, IBKR or Trading 212 …"). Daarnaast voelt de Streamlit-app traag; meerdere meetrondes hebben dat niet opgelost, omdat elke klik het hele script (12.600 regels) opnieuw draait.
 
-De consumentenversie draait om **stockpicking**, niet om brokerbeheer. De gebruiker geeft Lazy Theta geen toegang tot zijn geld, maar koppelt **zijn eigen AI (Claude of ChatGPT)** aan **zijn eigen, lege database**. In die chat laat hij aandelen analyseren; de AI schrijft de analyse weg; de app toont wat er staat.
+Moatpicker draait om **stockpicking**, niet om brokerbeheer. De gebruiker geeft Moatpicker geen toegang tot zijn geld, maar koppelt **zijn eigen AI (Claude of ChatGPT)** aan **zijn eigen, lege database**. In die chat laat hij aandelen analyseren; de AI schrijft de analyse weg; de app toont wat er staat.
 
 ## Doelen
 
@@ -19,7 +21,7 @@ De consumentenversie draait om **stockpicking**, niet om brokerbeheer. De gebrui
 ## Niet-doelen (nu)
 
 - Brokerkoppeling, portefeuille, Results, Holdings, opties/wheel.
-- Analyses door de server zelf laten maken (geen Claude-API-kosten voor Lazy Theta).
+- Analyses door de server zelf laten maken (geen Claude-API-kosten voor Moatpicker).
 - Automatisch gegenereerde aannames in code (sinds 2026-07-09 bewust gestopt; blijft zo).
 - Screener, Aspirant-pijplijn, prijsalerts, reminders.
 - Migratie van bestaande Lazy Theta-gebruikers of -data.
@@ -94,7 +96,7 @@ Slanke toolset, alleen stockpicking. Voorstel:
 
 - **Feiten en koersen aan de app-kant**: de consumer-MCP-service krijgt naast `/mcp` een klein, met Supabase-JWT beveiligd HTTP-endpoint `POST /tickers` dat bij "ticker toevoegen" in de app de EDGAR-feiten en koers ophaalt en de rij aanmaakt. Koersen blijven actueel via een Cloud Run Job naar het voorbeeld van de bestaande prijsjob (`Dockerfile.prices`, Nasdaq → Frankfurt-keten, géén Yahoo: geblokkeerd op cloud-IP's), bijvoorbeeld elk uur tijdens beursuren. De app leest koers en fair value uit Supabase en rekent marge van veiligheid zelf uit (simpele deling, geen model).
 - **Fase 1 is intern**: alleen de eigenaar gebruikt de consumer-MCP in Claude; aanmelden van nieuwe gebruikers (e-mail/magic link via Supabase) komt met fase 2, samen met privacy policy en voorwaarden.
-- **Prompts liggen vast**: één gedeelde, door Lazy Theta beheerde promptbibliotheek (niet per gebruiker bewerkbaar), zodat Claude en ChatGPT dezelfde methode volgen.
+- **Prompts liggen vast**: één gedeelde, door Moatpicker beheerde promptbibliotheek (niet per gebruiker bewerkbaar), zodat Claude en ChatGPT dezelfde methode volgen.
 - **Correcties wel toegestaan**: `update_fundamentals` gaat mee in de toolset (per-ticker overrides als EDGAR iets mist of fout heeft), anders strandt een analyse op slechte data.
 
 ## Lancering op gratis tiers (besluit gebruiker, 2026-12-17)
@@ -103,7 +105,7 @@ Eerst gratis lanceren en op gratis tiers blijven tot er betaald wordt of limiete
 - **Supabase Free**: actief gehouden door de uurlijkse koersjob; nachtelijke export als eigen back-up (Free heeft geen back-ups); controleren dat er ruimte is voor een extra gratis project (max. 2 actief); Resend (gratis) als SMTP voor inlogmails.
 - **Vercel Hobby** zolang er geen betaling of advertenties zijn; bij betaald → Pro.
 - **Cloud Run** binnen het gratis tegoed, min-instances 0 (koude start van enkele seconden geaccepteerd); GCP-project moet aan een open betaalaccount hangen.
-- **Domein**: subdomein van lazytheta.io (bijv. `app.lazytheta.io`), geen extra kosten.
+- **Domein**: `moatpicker.com` (≈ €10–15/jaar, door de eigenaar zelf te kopen); app op `moatpicker.com`, MCP later op `mcp.moatpicker.com`. Fase 1 gebruikt de run.app-URL.
 - Verdienmodel v1: gratis, met een limiet per gebruiker (voorstel: 10 tickers) tegen misbruik.
 
 ## Ontwerperskeuzes voor de nog open punten (gebruiker kan corrigeren)

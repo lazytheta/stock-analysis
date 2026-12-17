@@ -1,10 +1,10 @@
-# Lazy Theta consumentenversie — overstapplan + fase 1 Implementation Plan
+# Moatpicker — overstapplan + fase 1 Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Een aparte consumentenomgeving waarin een gebruiker zijn eigen AI (eerst Claude) koppelt aan een eigen, lege database en daar Amerikaanse aandelen laat analyseren volgens de Lazy Theta-methode. Dit document geeft de hele overstap in fasen en werkt fase 1 (database + consumer-MCP) uit tot taken.
+**Goal:** Een aparte consumentenomgeving waarin een gebruiker zijn eigen AI (eerst Claude) koppelt aan een eigen, lege database en daar Amerikaanse aandelen laat analyseren volgens de Lazy Theta-methode, onder de naam **Moatpicker**. Dit document geeft de hele overstap in fasen en werkt fase 1 (database + consumer-MCP) uit tot taken.
 
-**Architecture:** Nieuw Supabase-project (alleen `watchlist_configs` en `user_prefs`, RLS per user). Nieuwe Cloud Run-service `consumer-mcp` uit deze repo, die de bestaande rekencode (`mcp_server.py`-impl's, `gather_data`, `dcf_calculator`, `valuation_lenses`) hergebruikt maar een eigen, slanke toollijst, eigen OAuth-signing key en eigen branding heeft. De bestaande Lazy Theta (lazytheta.io, `lazytheta-mcp`) blijft ongewijzigd draaien.
+**Architecture:** Nieuw Supabase-project (alleen `watchlist_configs` en `user_prefs`, RLS per user). Nieuwe Cloud Run-service `moatpicker-mcp` uit deze repo, die de bestaande rekencode (`mcp_server.py`-impl's, `gather_data`, `dcf_calculator`, `valuation_lenses`) hergebruikt maar een eigen, slanke toollijst, eigen OAuth-signing key en eigen branding heeft. De bestaande Lazy Theta (lazytheta.io, `lazytheta-mcp`) blijft ongewijzigd draaien.
 
 **Tech Stack:** Python 3.13, Starlette + uvicorn, Supabase (Postgres + Auth), Google Cloud Run (europe-west4, project `stock-analysis-489016`), pytest, ruff. Fase 2: Next.js op Vercel.
 
@@ -15,7 +15,7 @@
 | Fase | Wat | Klaar als | Plan |
 |---|---|---|---|
 | **1** | Nieuw Supabase-project + consumer-MCP op Cloud Run | Eigenaar koppelt de MCP in Claude, voegt MSFT toe, laat een volledige analyse maken en leest die terug; niet-VS-ticker en 11e ticker worden netjes geweigerd | **Dit document** |
-| 2 | Next.js-app op Vercel (`app.lazytheta.io`): login + aanmelden, onboarding "koppel je AI", lijst, tickerpagina (alleen opgeslagen inhoud); `POST /tickers`-endpoint op consumer-mcp; uurlijkse koersjob; nachtelijke export; Resend als SMTP; privacy policy + voorwaarden | Een nieuwe gebruiker kan zich zelf aanmelden en zonder hulp tot zijn eerste analyse komen | Apart plan, na fase 1 |
+| 2 | Next.js-app op Vercel (`moatpicker.com`; MCP op `mcp.moatpicker.com`): login + aanmelden, onboarding "koppel je AI", lijst, tickerpagina (alleen opgeslagen inhoud); `POST /tickers`-endpoint op consumer-mcp; uurlijkse koersjob; nachtelijke export; Resend als SMTP; privacy policy + voorwaarden | Een nieuwe gebruiker kan zich zelf aanmelden en zonder hulp tot zijn eerste analyse komen | Apart plan, na fase 1 |
 | 3 | ChatGPT-plugin indienen (verificatie, reviewmateriaal, demo-account zonder MFA) | Plugin gepubliceerd in de directory | Apart plan |
 
 Lazy Theta (lazytheta.io) blijft al die tijd draaien voor de eigenaar. Er wordt niets gemigreerd; wat er met de oude app gebeurt is een besluit na fase 2.
@@ -49,7 +49,7 @@ Lazy Theta (lazytheta.io) blijft al die tijd draaien voor de eigenaar. Er wordt 
 - Create: `consumer-mcp-cloudrun/supabase/check_rls.sql`
 
 **Interfaces:**
-- Produces: Supabase-project "lazytheta-consumer" (regio EU, Free) met tabellen `watchlist_configs` en `user_prefs` en de view `watchlist_configs_no_notes` (gebruikt door `config_store.load_all_configs(include_ai_notes=False)`), kolommen identiek aan het huidige project zodat `config_store.py` ongewijzigd werkt. Env-waarden `SUPABASE_URL`, `SUPABASE_ANON_KEY` (publishable), `SUPABASE_SERVICE_KEY` (secret) voor Task 7.
+- Produces: Supabase-project "moatpicker" (regio EU, Free) met tabellen `watchlist_configs` en `user_prefs` en de view `watchlist_configs_no_notes` (gebruikt door `config_store.load_all_configs(include_ai_notes=False)`), kolommen identiek aan het huidige project zodat `config_store.py` ongewijzigd werkt. Env-waarden `SUPABASE_URL`, `SUPABASE_ANON_KEY` (publishable), `SUPABASE_SERVICE_KEY` (secret) voor Task 7.
 
 - [ ] **Step 1: Lees het huidige schema uit** (Supabase MCP `execute_sql` op het bestaande Lazy Theta-project):
   ```sql
@@ -92,11 +92,11 @@ Lazy Theta (lazytheta.io) blijft al die tijd draaien voor de eigenaar. Er wordt 
       assert "lazytheta.io account" in html
 
   def test_login_page_uses_brand_env(client, monkeypatch):
-      monkeypatch.setenv("MCP_BRAND_NAME", "Lazy Theta Picks")
-      monkeypatch.setenv("MCP_ACCOUNT_HINT", "Log in met je Lazy Theta Picks-account.")
+      monkeypatch.setenv("MCP_BRAND_NAME", "Moatpicker")
+      monkeypatch.setenv("MCP_ACCOUNT_HINT", "Log in met je Moatpicker-account.")
       monkeypatch.setenv("MCP_SIGNUP_HTML", "")
       html = client.get("/oauth/authorize", params=VALID_AUTHORIZE_PARAMS).text
-      assert "<h1>Lazy Theta Picks</h1>" in html
+      assert "<h1>Moatpicker</h1>" in html
       assert "lazytheta.io" not in html
   ```
   (`VALID_AUTHORIZE_PARAMS` en de `client`-fixture naar het voorbeeld van `lazytheta-mcp-cloudrun/test_app.py`.)
@@ -191,7 +191,7 @@ Lazy Theta (lazytheta.io) blijft al die tijd draaien voor de eigenaar. Er wordt 
   - `CONSUMER_TOOLS: list[dict]` — de bestaande definities voor die namen, elk met `"annotations": {"readOnlyHint": bool, "destructiveHint": False, "openWorldHint": bool}` (`readOnlyHint=True` voor `get_*`, `tickers_missing_section`, `calculate_valuation`; `openWorldHint=True` voor tools die EDGAR/koersen ophalen: `add_ticker`, `get_fundamentals`, `refresh_peer_multiples`, `calculate_multi_lens_valuation`, `get_watchlist`).
   - Tool `add_ticker(ticker: str)`: `us_filer_error` → `limit_error` → bestaat al? melden, niet overschrijven → `build_base_config(ticker)` + `category="Uncategorized"`, `dcf_placeholder=True` → opslaan. Retourneert tekst met wat er nu moet gebeuren ("run get_started for the analysis steps").
   - Tool `get_started()`: vaste tekst met de analysevolgorde: `add_ticker` → `get_fundamentals` → `get_prescan_prompts` en per prompt het antwoord opslaan met `save_prescan_section` → groei- en margecurves invullen via `save_to_watchlist` → `calculate_multi_lens_valuation` → `set_category`. Dezelfde tekst gaat als `instructions` mee in de `initialize`-response.
-  - `consumer_mcp_endpoint = make_mcp_endpoint(CONSUMER_TOOLS, CONSUMER_HANDLERS, "lazytheta-consumer-mcp", instructions=GET_STARTED_TEXT)`.
+  - `consumer_mcp_endpoint = make_mcp_endpoint(CONSUMER_TOOLS, CONSUMER_HANDLERS, "moatpicker-mcp", instructions=GET_STARTED_TEXT)`.
 
 - [ ] **Step 1: Schrijf de falende tests**
   ```python
@@ -255,7 +255,7 @@ Lazy Theta (lazytheta.io) blijft al die tijd draaien voor de eigenaar. Er wordt 
 ### Task 6: Service, container en lokale rooktest
 
 **Files:**
-- Create: `consumer-mcp-cloudrun/main.py` (zoals `lazytheta-mcp-cloudrun/main.py`, met `consumer_mcp_endpoint` en health `{"status":"ok","service":"lazytheta-consumer-mcp"}`)
+- Create: `consumer-mcp-cloudrun/main.py` (zoals `lazytheta-mcp-cloudrun/main.py`, met `consumer_mcp_endpoint` en health `{"status":"ok","service":"moatpicker-mcp"}`)
 - Create: `consumer-mcp-cloudrun/conftest.py` (zorgt dat `import main` deze service pakt, naar voorbeeld van de bestaande conftest)
 - Create: `consumer-mcp-cloudrun/requirements.txt` (kopie van `lazytheta-mcp-cloudrun/requirements.txt`)
 - Create: `Dockerfile.consumer-mcp` (kopieert dezelfde root-modules als de bestaande MCP-Dockerfile plus `consumer_rules.py`, `consumer-mcp-cloudrun/*.py`)
@@ -269,7 +269,7 @@ Lazy Theta (lazytheta.io) blijft al die tijd draaien voor de eigenaar. Er wordt 
 - [ ] **Step 1: Schrijf de falende tests**
   ```python
   def test_health(client):
-      assert client.get("/health").json() == {"status": "ok", "service": "lazytheta-consumer-mcp"}
+      assert client.get("/health").json() == {"status": "ok", "service": "moatpicker-mcp"}
 
   def test_mcp_without_token_is_401_with_resource_metadata(client):
       r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
@@ -277,7 +277,7 @@ Lazy Theta (lazytheta.io) blijft al die tijd draaien voor de eigenaar. Er wordt 
       assert "oauth-protected-resource" in r.headers["www-authenticate"]
   ```
 - [ ] **Step 2: Draai** → FAIL; **Step 3: implementeer** de bestanden; **Step 4: draai** → PASS.
-- [ ] **Step 5: Bouw de container lokaal** `docker build -f Dockerfile.consumer-mcp -t consumer-mcp .` en `docker run -e PORT=8080 -e JWT_SIGNING_KEY=x -e SUPABASE_URL=… -p 8080:8080 consumer-mcp`; `curl localhost:8080/health` → `{"status":"ok","service":"lazytheta-consumer-mcp"}`.
+- [ ] **Step 5: Bouw de container lokaal** `docker build -f Dockerfile.consumer-mcp -t consumer-mcp .` en `docker run -e PORT=8080 -e JWT_SIGNING_KEY=x -e SUPABASE_URL=… -p 8080:8080 consumer-mcp`; `curl localhost:8080/health` → `{"status":"ok","service":"moatpicker-mcp"}`.
 - [ ] **Step 6: Commit** `git commit -m "Consumer MCP: Cloud Run service, Dockerfile and README"`
 
 ### Task 7: Deploy en eind-tot-eind in Claude
@@ -287,8 +287,8 @@ Lazy Theta (lazytheta.io) blijft al die tijd draaien voor de eigenaar. Er wordt 
 
 - [ ] **Step 1: Controleer dat GCP-project `stock-analysis-489016` aan een open betaalaccount hangt** (`gcloud billing projects describe stock-analysis-489016` → `billingEnabled: true`).
 - [ ] **Step 2: Maak secrets aan** in Secret Manager: nieuwe `CONSUMER_JWT_SIGNING_KEY` (`secrets.token_urlsafe(48)`), en de drie `SUPABASE_*` van het nieuwe project.
-- [ ] **Step 3: Deploy** `gcloud run deploy lazytheta-consumer-mcp --source . --region europe-west4 --min-instances 0 --set-env-vars MCP_BRAND_NAME="Lazy Theta",MCP_ACCOUNT_HINT="Log in met je Lazy Theta-account.",MCP_SIGNUP_HTML="" --set-secrets …` (Dockerfile.consumer-mcp via `--source` + cloudbuild of eerst `gcloud builds submit`, naar voorbeeld van de bestaande MCP-README).
+- [ ] **Step 3: Deploy** `gcloud run deploy moatpicker-mcp --source . --region europe-west4 --min-instances 0 --set-env-vars MCP_BRAND_NAME="Moatpicker",MCP_ACCOUNT_HINT="Log in met je Moatpicker-account.",MCP_SIGNUP_HTML="" --set-secrets …` (Dockerfile.consumer-mcp via `--source` + cloudbuild of eerst `gcloud builds submit`, naar voorbeeld van de bestaande MCP-README).
 - [ ] **Step 4: Rooktest live**: `curl $URL/health` → ok; `curl -X POST $URL/mcp` → 401.
 - [ ] **Step 5: Eigenaar koppelt in Claude** (Settings → Connectors → Add custom connector → `$URL/mcp`), logt in met het account uit Task 1.
-- [ ] **Step 6: Eind-tot-eind in Claude**: "Analyseer MSFT volgens Lazy Theta." Verwacht: `add_ticker` → … → `calculate_multi_lens_valuation`; daarna `get_watchlist` toont MSFT met fair value en categorie. "Voeg ASML toe" → nette weigering. In Supabase: `select ticker from watchlist_configs` toont alleen MSFT, onder de `user_id` van de eigenaar.
+- [ ] **Step 6: Eind-tot-eind in Claude**: "Analyseer MSFT met Moatpicker." Verwacht: `add_ticker` → … → `calculate_multi_lens_valuation`; daarna `get_watchlist` toont MSFT met fair value en categorie. "Voeg ASML toe" → nette weigering. In Supabase: `select ticker from watchlist_configs` toont alleen MSFT, onder de `user_id` van de eigenaar.
 - [ ] **Step 7: Commit** README-update; push naar `main` na akkoord van de eigenaar.
