@@ -8,6 +8,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 import pandas as pd
 import io
+import json
 import logging
 import os
 import sys
@@ -1208,6 +1209,49 @@ st.set_page_config(
     page_icon=str(_favicon) if _favicon.exists() else "\U0001f4ca",
     layout="wide",
 )
+
+# ── Google Tag Manager (GTM-PFGXRWZ4 → GA4 G-6BBD8TZVCH) ──
+# st.html with unsafe_allow_javascript runs in the app document itself, not in
+# a component iframe, so GA sees the real page. Streamlit re-executes this on
+# every rerun: the guard loads the container only once per browser tab.
+_GTM_ID = "GTM-PFGXRWZ4"
+st.html(f"""
+<script>
+(function () {{
+  var w = window, d = document;
+  if (w.__lt_gtm_loaded) {{ return; }}
+  w.__lt_gtm_loaded = true;
+  w.dataLayer = w.dataLayer || [];
+  w.gtag = w.gtag || function () {{ w.dataLayer.push(arguments); }};
+  w.dataLayer.push({{'gtm.start': new Date().getTime(), event: 'gtm.js'}});
+  var s = d.createElement('script');
+  s.async = true;
+  s.src = 'https://www.googletagmanager.com/gtm.js?id={_GTM_ID}';
+  d.head.appendChild(s);
+}})();
+</script>
+""", unsafe_allow_javascript=True)
+
+
+def _ga_page_view(page_name):
+    """Virtual page_view: the app is one URL, so without this GA4 only ever
+    sees 'Lazy Theta'. Sends the nav label (never tickers or user data)."""
+    _slug = "/" + "".join(c if c.isalnum() else "-" for c in page_name.lower()).strip("-")
+    st.html(f"""
+<script>
+(function () {{
+  var w = window;
+  w.dataLayer = w.dataLayer || [];
+  w.gtag = w.gtag || function () {{ w.dataLayer.push(arguments); }};
+  w.gtag('event', 'page_view', {{
+    page_title: {json.dumps("Lazy Theta — " + page_name)},
+    page_location: w.location.origin + {json.dumps(_slug)}
+  }});
+  w.dataLayer.push({{event: 'lt_page_change', lt_page: {json.dumps(page_name)}}});
+}})();
+</script>
+""", unsafe_allow_javascript=True)
+
 
 # ── Authentication gate ──
 from auth import (render_login_page, logout, restore_session_into_state,
@@ -7633,6 +7677,7 @@ with st.sidebar:
     if st.session_state.get("_last_page") != page:
         st.session_state["_last_page"] = page
         log_page_view(_sb_client, page)
+        _ga_page_view(page)
 
     # ── Broker switcher (only if multiple brokers connected) ──
     _connected = []
