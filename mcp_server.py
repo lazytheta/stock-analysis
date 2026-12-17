@@ -1338,7 +1338,8 @@ def _fill_prompt_template(prompt: str, ticker: str, company: str, prior_results:
     return filled
 
 
-def _get_prescan_prompts_impl(ticker, user_id: str | None = None):
+def _get_prescan_prompts_impl(ticker, user_id: str | None = None,
+                              shared_library: bool = False):
     user_id = user_id or USER_ID
     client = get_supabase_client()
     cfg = config_store.load_config(client, ticker, user_id=user_id)
@@ -1346,21 +1347,27 @@ def _get_prescan_prompts_impl(ticker, user_id: str | None = None):
         return {"error": f"{ticker.upper()} not on watchlist"}
     company = cfg.get("company", ticker.upper())
 
-    # Seed the library from the shipped defaults and add defaults shipped
-    # since it was saved. Only write back after a read that really succeeded:
-    # load_user_prefs otherwise returns bare defaults on an error, and saving
-    # over that would wipe the user's real prefs.
-    try:
-        prefs = config_store.load_user_prefs(client, user_id=user_id, raise_errors=True)
-        read_ok = True
-    except Exception as e:
-        logger.warning("user_prefs read failed for prescan prompts: %s", e)
-        prefs, read_ok = {}, False
-    stored = prefs.get("ai_prompts")
-    library, changed = prescan_prompts.merge_defaults(stored if isinstance(stored, list) else [])
-    if changed and read_ok:
-        prefs["ai_prompts"] = library
-        config_store.save_user_prefs(client, prefs, user_id=user_id)
+    if shared_library:
+        # Consumer version: only the shipped library, never a user's stored or
+        # edited prompts, and user_prefs is neither read nor written.
+        library = prescan_prompts.merge_defaults([])[0]
+    else:
+        # Seed the library from the shipped defaults and add defaults shipped
+        # since it was saved. Only write back after a read that really
+        # succeeded: load_user_prefs otherwise returns bare defaults on an
+        # error, and saving over that would wipe the user's real prefs.
+        try:
+            prefs = config_store.load_user_prefs(client, user_id=user_id, raise_errors=True)
+            read_ok = True
+        except Exception as e:
+            logger.warning("user_prefs read failed for prescan prompts: %s", e)
+            prefs, read_ok = {}, False
+        stored = prefs.get("ai_prompts")
+        library, changed = prescan_prompts.merge_defaults(
+            stored if isinstance(stored, list) else [])
+        if changed and read_ok:
+            prefs["ai_prompts"] = library
+            config_store.save_user_prefs(client, prefs, user_id=user_id)
 
     ai_notes = cfg.get("ai_notes") or {}
     if not isinstance(ai_notes, dict):
