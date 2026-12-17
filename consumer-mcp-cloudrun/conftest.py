@@ -63,6 +63,43 @@ if (HERE / "consumer_handler.py").exists():
     _load_consumer_handler()
 
 
+_main_module = None
+
+
+def _load_main():
+    """consumer-mcp-cloudrun/main.py als `main`, zonder sys.modules te vervuilen."""
+    global _main_module
+    if _main_module is None:
+        saved = sys.modules.pop("main", None)
+        try:
+            spec = importlib.util.spec_from_file_location("main", HERE / "main.py")
+            module = importlib.util.module_from_spec(spec)
+            sys.modules["main"] = module
+            spec.loader.exec_module(module)
+            _main_module = module
+        finally:
+            if saved is None:
+                sys.modules.pop("main", None)
+            else:
+                sys.modules["main"] = saved
+    return _main_module
+
+
+@pytest.fixture(autouse=True)
+def _own_main():
+    """`import main` levert in deze map de consumer-service, per test."""
+    mine = _load_main()
+    previous = sys.modules.get("main")
+    sys.modules["main"] = mine
+    try:
+        yield
+    finally:
+        if previous is None:
+            sys.modules.pop("main", None)
+        else:
+            sys.modules["main"] = previous
+
+
 @pytest.fixture(autouse=True)
 def _set_jwt_key(monkeypatch):
     monkeypatch.setenv("JWT_SIGNING_KEY", "test-key-not-for-production")
