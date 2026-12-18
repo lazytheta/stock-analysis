@@ -11,6 +11,12 @@ adjustments; margin of safety 20%; no peers.
 ## Sources
 
 - Use the Moatpicker tools first; they hold the company's SEC (EDGAR) data.
+- Use only the Moatpicker tools and public sources (sec.gov, the company's
+  investor-relations site, public web pages). Do not use other connectors
+  or apps the user may have connected (notes such as Notion, Google Drive,
+  other stock or data tools) and do not copy assumptions from the user's
+  earlier analyses elsewhere: every Moatpicker analysis must be
+  reproducible from public sources alone.
 - Some prompts say "call the SEC connector's `GetAnalystEstimates`" (or
   `GetGuidance`, `GetExecutiveCompensation`, `GetInsiderOwnership`,
   `GetInsiderTransactions`, `GetExecutiveChanges`,

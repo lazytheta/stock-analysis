@@ -221,7 +221,8 @@ def test_method_has_no_lazytheta_only_parts(word):
 
 @pytest.mark.parametrize("rule", ["9% hurdle", "nominal", "margin of safety 20%",
                                   "Never estimate", "**Wide**", "**Narrow**",
-                                  "**None**", "Base-rate checks", "balance_review"])
+                                  "**None**", "Base-rate checks", "balance_review",
+                                  "Do not use other connectors"])
 def test_method_keeps_the_lazytheta_rules(rule):
     assert rule in ANALYSIS_METHOD_TEXT
 
