@@ -2,9 +2,10 @@
 
 Hergebruikt de tooldefinities en handlers van LazyTheta's mcp_handler (in de
 Docker-image staat die naast dit bestand), maar biedt alleen
-CONSUMER_TOOL_NAMES aan, elk met de annotaties die OpenAI eist. Twee tools
-zijn nieuw: add_ticker (US-filers, max. TICKER_LIMIT) en get_started (de
-analysevolgorde, die ook als `instructions` mee gaat in initialize). Elke
+CONSUMER_TOOL_NAMES aan, elk met de annotaties die OpenAI eist. Drie tools
+zijn nieuw: add_ticker (US-filers, max. TICKER_LIMIT), get_started (gaat ook
+als `instructions` mee in initialize) en get_analysis_method (de vaste
+analysemethode uit analysis_method.md). Elke
 andere toolnaam is voor deze service onbekend (-32602).
 """
 
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
 import consumer_rules
@@ -21,7 +23,7 @@ import mcp_server
 SERVER_NAME = "moatpicker-mcp"
 
 CONSUMER_TOOL_NAMES: tuple[str, ...] = (
-    "get_started", "add_ticker", "get_watchlist", "get_config", "get_fundamentals",
+    "get_started", "get_analysis_method", "add_ticker", "get_watchlist", "get_config", "get_fundamentals",
     "update_fundamentals", "get_prescan_prompts", "get_prescan_sections",
     "save_prescan_section", "tickers_missing_section", "build_dcf_config",
     "save_to_watchlist", "update_valuation_inputs", "update_dcf_scenario_adjustments",
@@ -49,25 +51,20 @@ Moatpicker is the user's own stock analysis list: US companies that file 10-Ks \
 with the SEC only, at most 10 tickers per user. You (the AI) do the analysis \
 with these tools; the user reads the results in the Moatpicker app.
 
-Analyse a company in this order:
-1. add_ticker: put the ticker on the list (loads the SEC facts).
-2. get_fundamentals: read the historical revenue, margins, cash flow and \
-balance sheet.
-3. get_prescan_prompts: answer each prompt in turn, and save each answer \
-with save_prescan_section before moving to the next one.
-4. save_to_watchlist: fill in the revenue growth and operating-margin curves \
-for the DCF, based on the fundamentals and your answers.
-5. calculate_multi_lens_valuation: compute the fair value.
-6. set_category: file the company under the category that fits your \
-conclusion.
+Before analysing any company, call get_analysis_method and follow it exactly: \
+it is the fixed method (pre-scan, DCF anchors and fades, robustness, \
+pre-mortem, valuation, rationale) every Moatpicker analysis uses.
 
 Rules:
-- Use update_fundamentals only when the EDGAR data is clearly wrong or \
-missing, and say what you changed.
 - Never invent numbers. If a figure is not in the tools' output or a source \
 you can name, say it is unknown.
+- Use update_fundamentals only when the EDGAR data is clearly wrong or \
+missing, and say what you changed.
 - When a tool refuses (non-US company, list full, ticker already there), \
 tell the user plainly what happened."""
+
+ANALYSIS_METHOD_TEXT = (
+    Path(__file__).with_name("analysis_method.md").read_text(encoding="utf-8"))
 
 
 # ---- nieuwe tools ----
@@ -75,6 +72,10 @@ tell the user plainly what happened."""
 
 async def _tool_get_started(user_id: str, args: dict) -> Any:
     return GET_STARTED_TEXT
+
+
+async def _tool_get_analysis_method(user_id: str, args: dict) -> Any:
+    return ANALYSIS_METHOD_TEXT
 
 
 async def _tool_add_ticker(user_id: str, args: dict) -> Any:
@@ -140,6 +141,16 @@ _NEW_TOOLS: dict[str, dict] = {
         ),
         "inputSchema": {"type": "object", "properties": {}},
     },
+    "get_analysis_method": {
+        "name": "get_analysis_method",
+        "description": (
+            "The fixed Moatpicker analysis method: pre-scan order, sources, DCF "
+            "growth and margin rules by moat verdict, reinvestment and balance "
+            "checks, robustness, pre-mortem, valuation and the rationale format. "
+            "Read it before analysing a company and follow it exactly."
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
     "add_ticker": {
         "name": "add_ticker",
         "description": (
@@ -157,6 +168,7 @@ _NEW_TOOLS: dict[str, dict] = {
 
 _OVERRIDE_HANDLERS: dict[str, Callable[[str, dict], Awaitable[Any]]] = {
     "get_started": _tool_get_started,
+    "get_analysis_method": _tool_get_analysis_method,
     "add_ticker": _tool_add_ticker,
     "get_prescan_prompts": _tool_get_prescan_prompts,
     "save_to_watchlist": _tool_save_to_watchlist,

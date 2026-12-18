@@ -10,6 +10,7 @@ from starlette.testclient import TestClient
 import consumer_rules
 import mcp_server
 from consumer_handler import (
+    ANALYSIS_METHOD_TEXT,
     CONSUMER_HANDLERS,
     CONSUMER_TOOL_NAMES,
     CONSUMER_TOOLS,
@@ -75,6 +76,7 @@ def test_every_tool_has_all_three_annotations():
     ("get_prescan_prompts", True, False),
     ("get_prescan_sections", True, False),
     ("get_started", True, False),
+    ("get_analysis_method", True, False),
     ("tickers_missing_section", True, False),
     ("calculate_valuation", True, False),
     ("add_ticker", False, True),
@@ -167,7 +169,7 @@ def test_add_ticker_build_failure_saves_nothing(monkeypatch, mock_store):
 
 def test_initialize_carries_instructions():
     r = rpc(consumer_mcp_endpoint, "initialize", {})
-    assert "add_ticker" in r["result"]["instructions"]
+    assert "get_analysis_method" in r["result"]["instructions"]
     assert r["result"]["instructions"] == GET_STARTED_TEXT
     assert r["result"]["serverInfo"]["name"] == "moatpicker-mcp"
 
@@ -177,13 +179,51 @@ def test_get_started_returns_the_instructions():
     assert text_of(r) == GET_STARTED_TEXT
 
 
-def test_get_started_text_names_the_steps_in_order():
-    order = ["add_ticker", "get_fundamentals", "get_prescan_prompts", "save_prescan_section",
-             "save_to_watchlist", "calculate_multi_lens_valuation", "set_category"]
-    positions = [GET_STARTED_TEXT.index(name) for name in order]
-    assert positions == sorted(positions)
+def test_get_started_points_to_the_method():
+    assert "get_analysis_method" in GET_STARTED_TEXT
     assert "update_fundamentals" in GET_STARTED_TEXT
     assert len(GET_STARTED_TEXT.split()) <= 260
+
+
+# ---- get_analysis_method ----
+
+
+def test_get_analysis_method_returns_the_method():
+    r = call_tool(consumer_mcp_endpoint, "get_analysis_method", {}, user_id="u1")
+    assert text_of(r) == ANALYSIS_METHOD_TEXT
+
+
+def test_method_names_the_steps_in_order():
+    order = ["add_ticker", "get_prescan_prompts", "save_prescan_section", "set_robustness",
+             "get_fundamentals", "save_to_watchlist", "update_dcf_scenario_adjustments",
+             "set_premortem", "calculate_multi_lens_valuation", "calculate_valuation(config)",
+             '"DCF Rationale"', "set_category"]
+    positions = []
+    start = 0
+    for name in order:
+        start = ANALYSIS_METHOD_TEXT.index(name, start)
+        positions.append(start)
+    assert positions == sorted(positions)
+
+
+def test_method_only_calls_moatpicker_tools():
+    import re
+
+    called = set(re.findall(r"`([a-z_]+)\(", ANALYSIS_METHOD_TEXT))
+    assert called, "method should name tool calls like `add_ticker(ticker)`"
+    assert called <= set(CONSUMER_TOOL_NAMES), called - set(CONSUMER_TOOL_NAMES)
+
+
+@pytest.mark.parametrize("word", ["Equibles", "aspirant", "add_reminder", "promote", "real basis"])
+def test_method_has_no_lazytheta_only_parts(word):
+    assert word.lower() not in ANALYSIS_METHOD_TEXT.lower()
+
+
+@pytest.mark.parametrize("rule", ["9% hurdle", "nominal", "margin of safety 20%",
+                                  "Never estimate", "**Wide**", "**Narrow**",
+                                  "**None**", "Base-rate checks", "balance_review"])
+def test_method_keeps_the_lazytheta_rules(rule):
+    assert rule in ANALYSIS_METHOD_TEXT
 
 
 # ---- doorgeefluik naar de impls ----

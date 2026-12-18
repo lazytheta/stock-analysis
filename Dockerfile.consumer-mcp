@@ -8,6 +8,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Cloud Run handler files (consumer service + LazyTheta's dispatcher it imports)
 COPY consumer-mcp-cloudrun/main.py \
      consumer-mcp-cloudrun/consumer_handler.py \
+     consumer-mcp-cloudrun/analysis_method.md \
      lazytheta-mcp-cloudrun/mcp_handler.py \
      /app/
 
