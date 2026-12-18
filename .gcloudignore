@@ -27,3 +27,4 @@ scripts/*
 !scripts/run_price_history.py
 *.md
 NOTES*
+!consumer-mcp-cloudrun/analysis_method.md
